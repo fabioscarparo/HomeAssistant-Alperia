@@ -1,0 +1,208 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Alperia",
+        "description": "Sign in with your Alperia Customer Portal (customer.alperia.eu) credentials.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "select_customer": {
+        "title": "Select Customer Account",
+        "description": "Multiple customer codes are linked to your Alperia account. Choose the one to integrate.",
+        "data": {
+          "customer_code": "Customer code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Alperia",
+        "description": "Your Alperia session expired or credentials changed. Please enter your credentials again.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach the Alperia API. Check your internet connection and try again.",
+      "invalid_auth": "Invalid email or password.",
+      "no_customers": "No customer accounts were found for this Alperia login.",
+      "unknown": "Unexpected error while connecting to Alperia."
+    },
+    "abort": {
+      "already_configured": "This Alperia customer code is already configured.",
+      "reauth_successful": "Re-authentication with Alperia succeeded."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alperia Options",
+        "description": "Configure polling frequency and invoice document parsing.",
+        "data": {
+          "scan_interval": "Update interval (hours)",
+          "invoice_limit": "Maximum invoices to fetch",
+          "parse_documents": "Parse latest invoice PDF & Excel (F1/F2/F3, meter readings, cost breakdown)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_invoice_amount": {
+        "name": "Last invoice amount"
+      },
+      "last_invoice_status": {
+        "name": "Last invoice status",
+        "state": {
+          "paid": "Paid",
+          "unpaid": "To pay",
+          "overdue": "Overdue"
+        }
+      },
+      "last_invoice_due_date": {
+        "name": "Next due date"
+      },
+      "unpaid_balance": {
+        "name": "Unpaid balance"
+      },
+      "yearly_spend": {
+        "name": "12-month spend"
+      },
+      "average_monthly_bill": {
+        "name": "Average monthly bill"
+      },
+      "energy_unit_price": {
+        "name": "Energy unit price"
+      },
+      "variable_kwh_cost": {
+        "name": "Variable kWh cost"
+      },
+      "effective_kwh_cost": {
+        "name": "Effective all-in kWh cost"
+      },
+      "fixed_monthly_cost": {
+        "name": "Fixed monthly cost"
+      },
+      "canone_tv": {
+        "name": "TV license fee"
+      },
+      "invoice_count": {
+        "name": "Invoices issued"
+      },
+      "last_billed_consumption": {
+        "name": "Last billed consumption"
+      },
+      "consumption_f1": {
+        "name": "F1 consumption"
+      },
+      "consumption_f2": {
+        "name": "F2 consumption"
+      },
+      "consumption_f3": {
+        "name": "F3 consumption"
+      },
+      "annual_consumption": {
+        "name": "Annual consumption"
+      },
+      "max_power_drawn": {
+        "name": "Peak power drawn"
+      },
+      "power_utilization": {
+        "name": "Power utilization"
+      },
+      "committed_power": {
+        "name": "Committed power"
+      },
+      "available_power": {
+        "name": "Available power"
+      },
+      "meter_reading_total": {
+        "name": "Meter reading total"
+      },
+      "meter_reading_f1": {
+        "name": "Meter reading F1"
+      },
+      "meter_reading_f2": {
+        "name": "Meter reading F2"
+      },
+      "meter_reading_f3": {
+        "name": "Meter reading F3"
+      },
+      "supply_status": {
+        "name": "Supply status",
+        "state": {
+          "active": "Active",
+          "under_processing": "Activating",
+          "ceased": "Ceased",
+          "canceled": "Canceled"
+        }
+      },
+      "offer_name": {
+        "name": "Active offer"
+      },
+      "offer_expiry_date": {
+        "name": "Offer conditions expiry"
+      },
+      "unread_notifications": {
+        "name": "Unread notifications"
+      }
+    },
+    "binary_sensor": {
+      "unpaid_invoices": {
+        "name": "Unpaid invoices"
+      },
+      "overdue_invoices": {
+        "name": "Overdue invoices"
+      },
+      "sdd_active": {
+        "name": "Direct debit (SDD)"
+      },
+      "offer_expiring_soon": {
+        "name": "Offer expiring soon"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Refresh data"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Calendar"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh data",
+      "description": "Immediately fetch updated supply, billing, and notification data from Alperia.",
+      "fields": {
+        "device_id": {
+          "name": "Alperia supply",
+          "description": "Optional specific Alperia supply device to refresh."
+        }
+      }
+    },
+    "download_invoice_pdf": {
+      "name": "Download invoice PDF",
+      "description": "Download an Alperia invoice PDF into the media folder (default: media/alperia/bolletta_NUMBER.pdf), outside www.",
+      "fields": {
+        "device_id": {
+          "name": "Alperia supply",
+          "description": "Optional specific Alperia supply device."
+        },
+        "document_number": {
+          "name": "Document number",
+          "description": "Optional invoice document number. Defaults to the latest invoice."
+        },
+        "output_path": {
+          "name": "Output path",
+          "description": "Optional .pdf path relative to the media folder or inside allowlist_external_dirs (www is refused)."
+        }
+      }
+    }
+  }
+}

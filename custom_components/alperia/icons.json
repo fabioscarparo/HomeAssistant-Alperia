@@ -1,0 +1,136 @@
+{
+  "entity": {
+    "sensor": {
+      "last_invoice_amount": {
+        "default": "mdi:receipt-text-outline"
+      },
+      "last_invoice_status": {
+        "default": "mdi:receipt-text",
+        "state": {
+          "paid": "mdi:receipt-text-check",
+          "unpaid": "mdi:receipt-text-clock",
+          "overdue": "mdi:receipt-text-remove"
+        }
+      },
+      "last_invoice_due_date": {
+        "default": "mdi:calendar-clock"
+      },
+      "unpaid_balance": {
+        "default": "mdi:cash-clock"
+      },
+      "yearly_spend": {
+        "default": "mdi:currency-eur"
+      },
+      "average_monthly_bill": {
+        "default": "mdi:chart-line"
+      },
+      "energy_unit_price": {
+        "default": "mdi:tag-outline"
+      },
+      "variable_kwh_cost": {
+        "default": "mdi:lightning-bolt-circle"
+      },
+      "effective_kwh_cost": {
+        "default": "mdi:calculator-variant-outline"
+      },
+      "fixed_monthly_cost": {
+        "default": "mdi:calendar-month-outline"
+      },
+      "canone_tv": {
+        "default": "mdi:television-classic"
+      },
+      "invoice_count": {
+        "default": "mdi:file-document-multiple-outline"
+      },
+      "last_billed_consumption": {
+        "default": "mdi:flash-outline"
+      },
+      "consumption_f1": {
+        "default": "mdi:weather-sunny"
+      },
+      "consumption_f2": {
+        "default": "mdi:weather-sunset"
+      },
+      "consumption_f3": {
+        "default": "mdi:weather-night"
+      },
+      "annual_consumption": {
+        "default": "mdi:counter"
+      },
+      "max_power_drawn": {
+        "default": "mdi:gauge"
+      },
+      "power_utilization": {
+        "default": "mdi:speedometer"
+      },
+      "committed_power": {
+        "default": "mdi:transmission-tower"
+      },
+      "available_power": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "meter_reading_total": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "meter_reading_f1": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "meter_reading_f2": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "meter_reading_f3": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "supply_status": {
+        "default": "mdi:lightning-bolt",
+        "state": {
+          "active": "mdi:lightning-bolt",
+          "under_processing": "mdi:lightning-bolt-outline",
+          "ceased": "mdi:flash-off",
+          "canceled": "mdi:flash-off"
+        }
+      },
+      "offer_name": {
+        "default": "mdi:file-certificate-outline"
+      },
+      "offer_expiry_date": {
+        "default": "mdi:calendar-alert"
+      },
+      "unread_notifications": {
+        "default": "mdi:bell-badge-outline"
+      }
+    },
+    "binary_sensor": {
+      "unpaid_invoices": {
+        "default": "mdi:receipt-text-clock-outline"
+      },
+      "overdue_invoices": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "sdd_active": {
+        "default": "mdi:bank-check"
+      },
+      "offer_expiring_soon": {
+        "default": "mdi:calendar-alert"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "default": "mdi:refresh"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "default": "mdi:calendar-month"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "service": "mdi:refresh"
+    },
+    "download_invoice_pdf": {
+      "service": "mdi:file-pdf-box"
+    }
+  }
+}

@@ -1,0 +1,208 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connetti ad Alperia",
+        "description": "Accedi con le credenziali della tua Area Clienti Alperia (customer.alperia.eu).",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "select_customer": {
+        "title": "Seleziona Codice Cliente",
+        "description": "Sono presenti più codici cliente collegati al tuo account Alperia. Scegli quale integrare.",
+        "data": {
+          "customer_code": "Codice cliente"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Riautentica Alperia",
+        "description": "La sessione Alperia è scaduta o le credenziali sono cambiate. Inserisci nuovamente email e password.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossibile contattare le API Alperia. Verifica la connessione e riprova.",
+      "invalid_auth": "Email o password non valide.",
+      "no_customers": "Nessun codice cliente trovato per questo account Alperia.",
+      "unknown": "Errore imprevisto durante la connessione ad Alperia."
+    },
+    "abort": {
+      "already_configured": "Questo codice cliente Alperia è già configurato.",
+      "reauth_successful": "Riautenticazione con Alperia completata."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni Alperia",
+        "description": "Configura l'intervallo di aggiornamento e l'analisi dei documenti bolletta.",
+        "data": {
+          "scan_interval": "Intervallo di aggiornamento (ore)",
+          "invoice_limit": "Numero massimo di bollette da recuperare",
+          "parse_documents": "Analizza PDF ed Excel dell'ultima bolletta (fasce F1/F2/F3, letture, dettaglio costi)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_invoice_amount": {
+        "name": "Ultima bolletta"
+      },
+      "last_invoice_status": {
+        "name": "Stato ultima bolletta",
+        "state": {
+          "paid": "Pagata",
+          "unpaid": "Da pagare",
+          "overdue": "Scaduta"
+        }
+      },
+      "last_invoice_due_date": {
+        "name": "Prossima scadenza"
+      },
+      "unpaid_balance": {
+        "name": "Saldo da pagare"
+      },
+      "yearly_spend": {
+        "name": "Spesa ultimi 12 mesi"
+      },
+      "average_monthly_bill": {
+        "name": "Media mensile bollette"
+      },
+      "energy_unit_price": {
+        "name": "Prezzo energia"
+      },
+      "variable_kwh_cost": {
+        "name": "Costo variabile al kWh"
+      },
+      "effective_kwh_cost": {
+        "name": "Costo medio effettivo al kWh"
+      },
+      "fixed_monthly_cost": {
+        "name": "Costi fissi mensili"
+      },
+      "canone_tv": {
+        "name": "Canone TV"
+      },
+      "invoice_count": {
+        "name": "Bollette emesse"
+      },
+      "last_billed_consumption": {
+        "name": "Consumo ultima bolletta"
+      },
+      "consumption_f1": {
+        "name": "Consumo Fascia F1"
+      },
+      "consumption_f2": {
+        "name": "Consumo Fascia F2"
+      },
+      "consumption_f3": {
+        "name": "Consumo Fascia F3"
+      },
+      "annual_consumption": {
+        "name": "Consumo annuo aggiornato"
+      },
+      "max_power_drawn": {
+        "name": "Potenza massima prelevata"
+      },
+      "power_utilization": {
+        "name": "Utilizzo potenza"
+      },
+      "committed_power": {
+        "name": "Potenza impegnata"
+      },
+      "available_power": {
+        "name": "Potenza disponibile"
+      },
+      "meter_reading_total": {
+        "name": "Lettura contatore totale"
+      },
+      "meter_reading_f1": {
+        "name": "Lettura contatore F1"
+      },
+      "meter_reading_f2": {
+        "name": "Lettura contatore F2"
+      },
+      "meter_reading_f3": {
+        "name": "Lettura contatore F3"
+      },
+      "supply_status": {
+        "name": "Stato fornitura",
+        "state": {
+          "active": "Attiva",
+          "under_processing": "In attivazione",
+          "ceased": "Cessata",
+          "canceled": "Annullata"
+        }
+      },
+      "offer_name": {
+        "name": "Offerta attiva"
+      },
+      "offer_expiry_date": {
+        "name": "Scadenza condizioni economiche"
+      },
+      "unread_notifications": {
+        "name": "Notifiche non lette"
+      }
+    },
+    "binary_sensor": {
+      "unpaid_invoices": {
+        "name": "Bollette da pagare"
+      },
+      "overdue_invoices": {
+        "name": "Bollette scadute"
+      },
+      "sdd_active": {
+        "name": "Addebito diretto SDD"
+      },
+      "offer_expiring_soon": {
+        "name": "Condizioni offerta in scadenza"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Aggiorna dati"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Calendario"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Aggiorna dati",
+      "description": "Scarica subito i dati aggiornati di forniture, bollette e notifiche da Alperia.",
+      "fields": {
+        "device_id": {
+          "name": "Fornitura Alperia",
+          "description": "Dispositivo fornitura Alperia opzionale da aggiornare."
+        }
+      }
+    },
+    "download_invoice_pdf": {
+      "name": "Scarica PDF bolletta",
+      "description": "Salva il PDF di una bolletta Alperia nella cartella media (predefinito: media/alperia/bolletta_NUMERO.pdf), fuori da www.",
+      "fields": {
+        "device_id": {
+          "name": "Fornitura Alperia",
+          "description": "Dispositivo fornitura Alperia opzionale."
+        },
+        "document_number": {
+          "name": "Numero bolletta",
+          "description": "Numero opzionale della bolletta. Se omesso scarica l'ultima bolletta."
+        },
+        "output_path": {
+          "name": "Percorso di salvataggio",
+          "description": "Percorso .pdf opzionale relativo alla cartella media o in allowlist_external_dirs (www è rifiutata)."
+        }
+      }
+    }
+  }
+}

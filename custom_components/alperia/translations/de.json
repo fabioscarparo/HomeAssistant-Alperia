@@ -1,0 +1,208 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mit Alperia verbinden",
+        "description": "Melden Sie sich mit Ihren Zugangsdaten für das Alperia Kundenportal (customer.alperia.eu) an.",
+        "data": {
+          "username": "E-Mail",
+          "password": "Passwort"
+        }
+      },
+      "select_customer": {
+        "title": "Kundennummer auswählen",
+        "description": "Mit Ihrem Alperia-Konto sind mehrere Kundennummern verknüpft. Wählen Sie die gewünschte aus.",
+        "data": {
+          "customer_code": "Kundennummer"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Alperia erneut authentifizieren",
+        "description": "Ihre Alperia-Sitzung ist abgelaufen oder Ihre Zugangsdaten haben sich geändert.",
+        "data": {
+          "username": "E-Mail",
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zur Alperia-API fehlgeschlagen. Bitte prüfen Sie Ihre Internetverbindung.",
+      "invalid_auth": "Ungültige E-Mail-Adresse oder ungültiges Passwort.",
+      "no_customers": "Für dieses Alperia-Konto wurden keine Kundennummern gefunden.",
+      "unknown": "Unerwarteter Fehler bei der Verbindung zu Alperia."
+    },
+    "abort": {
+      "already_configured": "Diese Alperia-Kundennummer ist bereits konfiguriert.",
+      "reauth_successful": "Erneute Authentifizierung bei Alperia erfolgreich."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alperia Optionen",
+        "description": "Aktualisierungsintervall und Dokumentenanalyse konfigurieren.",
+        "data": {
+          "scan_interval": "Aktualisierungsintervall (Stunden)",
+          "invoice_limit": "Maximale Anzahl abzurufender Rechnungen",
+          "parse_documents": "Letzte Rechnungs-PDF & Excel analysieren (F1/F2/F3, Zählerstände, Kostenaufschlüsselung)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_invoice_amount": {
+        "name": "Letzte Rechnung"
+      },
+      "last_invoice_status": {
+        "name": "Status letzte Rechnung",
+        "state": {
+          "paid": "Bezahlt",
+          "unpaid": "Offen",
+          "overdue": "Überfällig"
+        }
+      },
+      "last_invoice_due_date": {
+        "name": "Nächste Fälligkeit"
+      },
+      "unpaid_balance": {
+        "name": "Offener Betrag"
+      },
+      "yearly_spend": {
+        "name": "Ausgaben (12 Monate)"
+      },
+      "average_monthly_bill": {
+        "name": "Monatlicher Durchschnitt"
+      },
+      "energy_unit_price": {
+        "name": "Energiepreis"
+      },
+      "variable_kwh_cost": {
+        "name": "Variable Kosten pro kWh"
+      },
+      "effective_kwh_cost": {
+        "name": "Effektive Gesamtkosten pro kWh"
+      },
+      "fixed_monthly_cost": {
+        "name": "Monatliche Fixkosten"
+      },
+      "canone_tv": {
+        "name": "Fernsehgebühr"
+      },
+      "invoice_count": {
+        "name": "Ausgestellte Rechnungen"
+      },
+      "last_billed_consumption": {
+        "name": "Letzter abgerechneter Verbrauch"
+      },
+      "consumption_f1": {
+        "name": "Verbrauch Tarifzone F1"
+      },
+      "consumption_f2": {
+        "name": "Verbrauch Tarifzone F2"
+      },
+      "consumption_f3": {
+        "name": "Verbrauch Tarifzone F3"
+      },
+      "annual_consumption": {
+        "name": "Aktualisierter Jahresverbrauch"
+      },
+      "max_power_drawn": {
+        "name": "Maximal bezogene Leistung"
+      },
+      "power_utilization": {
+        "name": "Leistungsauslastung"
+      },
+      "committed_power": {
+        "name": "Vertragsleistung"
+      },
+      "available_power": {
+        "name": "Verfügbare Leistung"
+      },
+      "meter_reading_total": {
+        "name": "Zählerstand gesamt"
+      },
+      "meter_reading_f1": {
+        "name": "Zählerstand F1"
+      },
+      "meter_reading_f2": {
+        "name": "Zählerstand F2"
+      },
+      "meter_reading_f3": {
+        "name": "Zählerstand F3"
+      },
+      "supply_status": {
+        "name": "Lieferstatus",
+        "state": {
+          "active": "Aktiv",
+          "under_processing": "In Aktivierung",
+          "ceased": "Beendet",
+          "canceled": "Storniert"
+        }
+      },
+      "offer_name": {
+        "name": "Aktives Angebot"
+      },
+      "offer_expiry_date": {
+        "name": "Ablauf der Preiskonditionen"
+      },
+      "unread_notifications": {
+        "name": "Ungelesene Benachrichtigungen"
+      }
+    },
+    "binary_sensor": {
+      "unpaid_invoices": {
+        "name": "Offene Rechnungen"
+      },
+      "overdue_invoices": {
+        "name": "Überfällige Rechnungen"
+      },
+      "sdd_active": {
+        "name": "SEPA-Lastschrift (SDD)"
+      },
+      "offer_expiring_soon": {
+        "name": "Angebot läuft bald ab"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Daten aktualisieren"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Kalender"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Daten aktualisieren",
+      "description": "Aktualisierte Liefer-, Rechnungs- und Benachrichtigungsdaten sofort von Alperia abrufen.",
+      "fields": {
+        "device_id": {
+          "name": "Alperia-Lieferstelle",
+          "description": "Optionale Alperia-Lieferstelle zum Aktualisieren."
+        }
+      }
+    },
+    "download_invoice_pdf": {
+      "name": "Rechnungs-PDF herunterladen",
+      "description": "Speichert das PDF einer Alperia-Rechnung im Media-Ordner (Standard: media/alperia/bolletta_NUMMER.pdf), außerhalb von www.",
+      "fields": {
+        "device_id": {
+          "name": "Alperia-Lieferstelle",
+          "description": "Optionale Alperia-Lieferstelle."
+        },
+        "document_number": {
+          "name": "Rechnungsnummer",
+          "description": "Optionale Rechnungsnummer (Standard: letzte Rechnung)."
+        },
+        "output_path": {
+          "name": "Zielpfad",
+          "description": "Optionaler .pdf-Pfad relativ zum Media-Ordner oder in allowlist_external_dirs (www wird abgelehnt)."
+        }
+      }
+    }
+  }
+}

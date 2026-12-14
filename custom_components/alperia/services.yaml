@@ -1,0 +1,25 @@
+refresh:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: alperia
+
+download_invoice_pdf:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: alperia
+    document_number:
+      required: false
+      example: "AEL2600000001"
+      selector:
+        text:
+    output_path:
+      required: false
+      example: "alperia/bolletta_ultima.pdf"
+      selector:
+        text:

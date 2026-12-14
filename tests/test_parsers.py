@@ -1,0 +1,351 @@
+"""Unit tests for Alperia pure-Python XLSX and PDF document parsers."""
+
+from __future__ import annotations
+
+import io
+import pathlib
+import sys
+import unittest
+import zipfile
+import zlib
+
+# Allow importing parsers module directly without Home Assistant installed
+COMP_DIR = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "alperia"
+sys.path.insert(0, str(COMP_DIR))
+
+import parsers  # noqa: E402
+
+
+def _build_synthetic_xlsx() -> bytes:
+    """Build a minimal valid XLSX matching Alperia's Testata + Righe Fattura schema."""
+    shared = [
+        # Sheet 1 headers & row
+        "Data emissione",
+        "Numero fattura",
+        "Totale fattura",
+        "Importo IVA",
+        "Imponibile",
+        "Totale dovuto",
+        "Data scadenza",
+        "Numero fattura storno",
+        "Data storno",
+        "Tipo documento",
+        "Codice cliente",
+        "AEL2600000001",
+        "TD01",
+        "100001",
+        # Sheet 2 headers
+        "Codice gruppo",
+        "Punto di fornitura",
+        "Data inizio",
+        "Data fine",
+        "Codice voce fattura",
+        "Descrizione voce",
+        "Unità di misura",
+        "Quantità",
+        "Prezzo unitario",
+        "Unità di misura totale",
+        "Totale",
+        # Sheet 2 line item strings
+        "IT001E00000000",
+        "ENERGIA_QE",
+        "Prezzo fisso - F0",
+        "kWh",
+        "PERDITE_QE",
+        "Prezzo Perdite di rete - Prezzo fisso - F0",
+        "CVS_EE_QF",
+        "Oneri CVS",
+        "PdP",
+        "OPZTAR_QP",
+        "T2 DIS- Potenza",
+        "kW",
+        "OPZTAR_QF",
+        "T1 DIS- Fissa",
+        "ASOS_QE",
+        "ASOS - Variabile",
+        "ERAREE_QE",
+        "Accisa energia elettrica (assoggettato)",
+    ]
+    idx = {s: i for i, s in enumerate(shared)}
+
+    ss_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + "".join(f"<si><t>{s}</t></si>" for s in shared)
+        + "</sst>"
+    )
+
+    def _s_cell(ref: str, text: str) -> str:
+        return f'<c r="{ref}" t="s"><v>{idx[text]}</v></c>'
+
+    def _n_cell(ref: str, num: str) -> str:
+        return f'<c r="{ref}"><v>{num}</v></c>'
+
+    sheet1 = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        "<row r=\"1\">"
+        + _s_cell("A1", "Data emissione")
+        + _s_cell("B1", "Numero fattura")
+        + _s_cell("C1", "Totale fattura")
+        + _s_cell("D1", "Importo IVA")
+        + _s_cell("E1", "Imponibile")
+        + _s_cell("F1", "Totale dovuto")
+        + _s_cell("G1", "Data scadenza")
+        + _s_cell("J1", "Tipo documento")
+        + _s_cell("K1", "Codice cliente")
+        + "</row>"
+        "<row r=\"2\">"
+        + _n_cell("A2", "46345.958333333336")
+        + _s_cell("B2", "AEL2600000001")
+        + _n_cell("C2", "53.72")
+        + _n_cell("D2", "4.03")
+        + _n_cell("E2", "40.31")
+        + _n_cell("F2", "53.72")
+        + _n_cell("G2", "46375.958333333336")
+        + _s_cell("J2", "TD01")
+        + _s_cell("K2", "100001")
+        + "</row>"
+        "</sheetData></worksheet>"
+    )
+
+    detail_items = [
+        ("ENERGIA_QE", "Prezzo fisso - F0", "kWh", "100", "0.095", "9.50"),
+        ("PERDITE_QE", "Prezzo Perdite di rete - Prezzo fisso - F0", "kWh", "10", "0.095", "0.95"),
+        ("CVS_EE_QF", "Oneri CVS", "PdP", "1", "12", "12.00"),
+        ("OPZTAR_QF", "T1 DIS- Fissa", "PdP", "1", "1.92", "1.92"),
+        ("OPZTAR_QP", "T2 DIS- Potenza", "kW", "6", "1.96", "11.76"),
+        ("ASOS_QE", "ASOS - Variabile", "kWh", "100", "0.0191", "1.91"),
+        ("ERAREE_QE", "Accisa energia elettrica (assoggettato)", "kWh", "100", "0.0227", "2.27"),
+    ]
+    rows_xml = [
+        "<row r=\"1\">"
+        + _s_cell("A1", "Data emissione")
+        + _s_cell("B1", "Numero fattura")
+        + _s_cell("C1", "Codice gruppo")
+        + _s_cell("D1", "Punto di fornitura")
+        + _s_cell("E1", "Data inizio")
+        + _s_cell("F1", "Data fine")
+        + _s_cell("G1", "Codice voce fattura")
+        + _s_cell("H1", "Descrizione voce")
+        + _s_cell("I1", "Unità di misura")
+        + _s_cell("J1", "Quantità")
+        + _s_cell("K1", "Prezzo unitario")
+        + _s_cell("L1", "Unità di misura totale")
+        + _s_cell("M1", "Totale")
+        + "</row>"
+    ]
+    for r_i, (code, desc, unit, qty, price, tot) in enumerate(detail_items, start=2):
+        rows_xml.append(
+            f'<row r="{r_i}">'
+            + _n_cell(f"A{r_i}", "46345.958333333336")
+            + _s_cell(f"B{r_i}", "AEL2600000001")
+            + _s_cell(f"D{r_i}", "IT001E00000000")
+            + _n_cell(f"E{r_i}", "46295.916666666664")
+            + _n_cell(f"F{r_i}", "46325.958333333336")
+            + _s_cell(f"G{r_i}", code)
+            + _s_cell(f"H{r_i}", desc)
+            + _s_cell(f"I{r_i}", unit)
+            + _n_cell(f"J{r_i}", qty)
+            + _n_cell(f"K{r_i}", price)
+            + _n_cell(f"M{r_i}", tot)
+            + "</row>"
+        )
+
+    sheet2 = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        + "".join(rows_xml)
+        + "</sheetData></worksheet>"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/sharedStrings.xml", ss_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet1)
+        zf.writestr("xl/worksheets/sheet2.xml", sheet2)
+    return buf.getvalue()
+
+
+def _build_synthetic_pdf() -> bytes:
+    """Build a minimal synthetic PDF with FlateDecode streams matching Alperia layout."""
+    def _stream(content: str) -> bytes:
+        comp = zlib.compress(content.encode("latin1"))
+        return b"stream\n" + comp + b"\nendstream\n"
+
+    page1 = (
+        "BT 1 0 0 1 30 700 Tm "
+        "(Situazione pagamenti: REGOLARE) Tj "
+        "(Pronto intervento guasti: 803 500) Tj "
+        "(Consumo totale fatturato del periodo 100,00 kWh di cui 0,00 kWh di stima) Tj "
+        r"(Consumo annuo aggiornato 1.150,40 kWh \(dal 01/01/2026 al 31/10/2026\)) Tj "
+        r"(Spesa per vendita di energia elettrica \(55%\)) Tj "
+        r"(Spesa per la rete \(34%\)) Tj "
+        r"(Oneri generali di sistema \(5%\)) Tj "
+        r"(Accise \(6%\)) Tj ET"
+    )
+    page2 = (
+        "BT 1 0 0 1 30 700 Tm "
+        "(Quota Consumi 100,0 kWh x 0.150000 \x80/kWh 15,00 \x80) Tj "
+        "(di cui spesa per vendita energia 0.104500 \x80/kWh 10,45 \x80) Tj "
+        "(di cui spese per la rete e gli oneri generali di sistema 0.045500 \x80/kWh 4,55 \x80) Tj "
+        "(Quota Fissa 1 mese x 13.920000 \x80/PdP 13,92 \x80) Tj "
+        "(Quota Potenza 6,0 kW per 1 mese x 1.960000 \x80/kW 11,76 \x80) Tj "
+        "(Accise e IVA 6,30 \x80) Tj "
+        "(Totale bolletta 44,34 \x80) Tj "
+        "(Canone di abbonamento alla televisione per uso privato 9,38 \x80) Tj "
+        "(Totale da pagare 53,72 \x80) Tj "
+        "(- Codice offerta: 000368ESFML02XXTEST000000001) Tj "
+        "(- Tipologia di offerta: Fisso - Tipologia di prezzo: Monorario -) Tj "
+        "(- Data di applicazione delle condizioni economiche: 01/01/2026) Tj "
+        "(- Data di scadenza delle condizioni economiche: 31/12/2026) Tj "
+        "(- Data di scadenza del contratto: A TEMPO INDETERMINATO -) Tj "
+        "(- Presenza di oneri di recesso anticipato: NO) Tj ET"
+    )
+    page3 = (
+        "BT "
+        "1 0 0 1 37.4 727.6 Tm (Dettaglio consumi) Tj "
+        "1 0 0 1 109.9 710.1 Tm (Tipo) Tj "
+        "1 0 0 1 176.8 710.1 Tm (kWh) Tj "
+        "1 0 0 1 217.9 718.6 Tm (Peak) Tj "
+        "1 0 0 1 251.6 718.6 Tm (OffPeak) Tj "
+        "1 0 0 1 396.1 710.1 Tm (kW) Tj "
+        "1 0 0 1 114.3 701.9 Tm (R) Tj "
+        "1 0 0 1 132.6 701.9 Tm (F1) Tj "
+        "1 0 0 1 176.5 701.9 Tm (20.50) Tj "
+        "1 0 0 1 219.0 701.9 Tm (20.50) Tj "
+        "1 0 0 1 257.7 701.9 Tm (79.50) Tj "
+        "1 0 0 1 391.9 701.9 Tm (3.85) Tj "
+        "1 0 0 1 132.6 694.0 Tm (F2) Tj "
+        "1 0 0 1 172.7 694.0 Tm (30.00) Tj "
+        "1 0 0 1 391.9 694.0 Tm (3.85) Tj "
+        "1 0 0 1 132.6 686.0 Tm (F3) Tj "
+        "1 0 0 1 172.7 686.0 Tm (49.50) Tj "
+        "1 0 0 1 391.9 686.0 Tm (3.85) Tj "
+        # Meter readings
+        "1 0 0 1 40.6 613.2 Tm (Matricola contatore) Tj "
+        "1 0 0 1 110.0 613.2 Tm (Tipo) Tj "
+        "1 0 0 1 135.0 613.2 Tm (UM) Tj "
+        "1 0 0 1 173.2 613.2 Tm (Data lett.) Tj "
+        "1 0 0 1 218.6 613.2 Tm (Lettura F1) Tj "
+        "1 0 0 1 261.1 613.2 Tm (Lettura F2) Tj "
+        "1 0 0 1 303.6 613.2 Tm (Lettura F3) Tj "
+        "1 0 0 1 39.0 596.2 Tm (TESTMETER987654) Tj "
+        "1 0 0 1 110.0 596.2 Tm (A) Tj "
+        "1 0 0 1 135.0 596.2 Tm (kWh) Tj "
+        "1 0 0 1 173.2 596.2 Tm (31/10/2026) Tj "
+        "1 0 0 1 241.7 596.2 Tm (100.25) Tj "
+        "1 0 0 1 280.4 596.2 Tm (200.50) Tj "
+        "1 0 0 1 322.9 596.2 Tm (350.25) Tj "
+        "1 0 0 1 510.0 596.2 Tm (R) Tj "
+        # Monthly history with intentional blank (zero) F1 in Sep
+        "1 0 0 1 109.9 399.0 Tm (Ago) Tj "
+        "1 0 0 1 135.2 399.0 Tm (Set) Tj "
+        "1 0 0 1 161.4 399.0 Tm (Ott) Tj "
+        "1 0 0 1 43.1 384.9 Tm ( F1 kwh) Tj "
+        "1 0 0 1 118.5 384.9 Tm (10) Tj "
+        "1 0 0 1 172.9 384.9 Tm (21) Tj "
+        "1 0 0 1 43.1 376.2 Tm ( F2 kwh) Tj "
+        "1 0 0 1 118.5 376.2 Tm (15) Tj "
+        "1 0 0 1 144.0 376.2 Tm (5) Tj "
+        "1 0 0 1 172.9 376.2 Tm (30) Tj "
+        "1 0 0 1 43.1 367.5 Tm ( F3 kwh) Tj "
+        "1 0 0 1 118.5 367.5 Tm (25) Tj "
+        "1 0 0 1 144.0 367.5 Tm (10) Tj "
+        "1 0 0 1 169.5 367.5 Tm (49) Tj "
+        "1 0 0 1 43.1 358.8 Tm ( Totale \\(kWh\\)) Tj "
+        "1 0 0 1 118.5 358.8 Tm (50) Tj "
+        "1 0 0 1 144.0 358.8 Tm (15) Tj "
+        "1 0 0 1 169.5 358.8 Tm (100) Tj "
+        "1 0 0 1 43.1 350.1 Tm ( PMax \\(kW\\)) Tj "
+        "1 0 0 1 121.9 350.1 Tm (2) Tj "
+        "1 0 0 1 147.4 350.1 Tm (1) Tj "
+        "1 0 0 1 172.9 350.1 Tm (4) Tj "
+        "ET"
+    )
+
+    return b"%PDF-1.4\n" + _stream(page1) + _stream(page2) + _stream(page3) + b"%%EOF\n"
+
+
+class TestAlperiaParsers(unittest.TestCase):
+    """Test XLSX and PDF parsing accuracy and edge cases."""
+
+    def test_parse_invoice_detail_xlsx(self) -> None:
+        raw = _build_synthetic_xlsx()
+        res = parsers.parse_invoice_detail_xlsx(raw)
+
+        self.assertEqual(res["header"]["document_number"], "AEL2600000001")
+        self.assertEqual(res["header"]["issue_date"], "2026-11-20")
+        self.assertEqual(res["header"]["due_date"], "2026-12-20")
+        self.assertAlmostEqual(res["header"]["total_invoice"], 53.72)
+        self.assertAlmostEqual(res["header"]["taxable_amount"], 40.31)
+        self.assertAlmostEqual(res["header"]["vat_amount"], 4.03)
+
+        self.assertAlmostEqual(res["energy_unit_price"], 0.095)
+        self.assertEqual(res["energy_unit_prices_by_band"], {"F0": 0.095})
+        self.assertAlmostEqual(res["billed_kwh"], 100.0)
+        self.assertAlmostEqual(res["network_losses_kwh"], 10.0)
+        self.assertAlmostEqual(res["fixed_monthly_cost"], 25.68)  # 12 + 1.92 + 11.76
+        self.assertAlmostEqual(res["other_charges_cost"], 9.38)
+        self.assertAlmostEqual(res["breakdown"]["energy_sales"], 22.45)  # 9.50 + 0.95 + 12.00
+        self.assertAlmostEqual(res["breakdown"]["network"], 13.68)  # 1.92 + 11.76
+        self.assertAlmostEqual(res["breakdown"]["system_charges"], 1.91)
+        self.assertAlmostEqual(res["breakdown"]["excise"], 2.27)
+        self.assertEqual(len(res["line_items"]), 7)
+
+    def test_parse_invoice_pdf(self) -> None:
+        raw = _build_synthetic_pdf()
+        res = parsers.parse_invoice_pdf(raw)
+
+        self.assertAlmostEqual(res["actual_consumption_kwh"], 100.0)
+        self.assertAlmostEqual(res["estimated_consumption_kwh"], 0.0)
+        self.assertAlmostEqual(res["annual_consumption_updated_kwh"], 1150.4)
+        self.assertEqual(res["annual_consumption_period"], "2026-01-01 / 2026-10-31")
+        self.assertEqual(res["payment_situation"], "REGOLARE")
+        self.assertEqual(res["emergency_phone"], "803 500")
+        self.assertEqual(
+            res["percentages"],
+            {"energy_sales": 55, "network": 34, "system_charges": 5, "excise": 6},
+        )
+
+        sc = res["scontrino"]
+        self.assertAlmostEqual(sc["quota_consumi_amount"], 15.0)
+        self.assertAlmostEqual(sc["quota_fissa_amount"], 13.92)
+        self.assertAlmostEqual(sc["quota_potenza_amount"], 11.76)
+        self.assertAlmostEqual(sc["canone_tv"], 9.38)
+        self.assertAlmostEqual(sc["totale_da_pagare"], 53.72)
+
+        ob = res["offer_box"]
+        self.assertEqual(ob["arera_offer_code"], "000368ESFML02XXTEST000000001")
+        self.assertEqual(ob["offer_type"], "Fisso")
+        self.assertEqual(ob["price_type"], "Monorario")
+        self.assertEqual(ob["conditions_expiry_date"], "2026-12-31")
+        self.assertFalse(ob["early_termination_fee"])
+
+        cd = res["consumption_detail"]
+        self.assertEqual(cd["reading_type"], "R")
+        self.assertAlmostEqual(cd["consumption_f1_kwh"], 20.5)
+        self.assertAlmostEqual(cd["consumption_f2_kwh"], 30.0)
+        self.assertAlmostEqual(cd["consumption_f3_kwh"], 49.5)
+        self.assertAlmostEqual(cd["max_power_drawn_kw"], 3.85)
+
+        mr = res["meter_readings"]
+        self.assertEqual(mr["meter_serial"], "TESTMETER987654")
+        self.assertEqual(mr["last_reading_date"], "2026-10-31")
+        self.assertAlmostEqual(mr["meter_reading_total_kwh"], 651.0)
+
+        hist = res["monthly_history"]
+        self.assertEqual(len(hist), 3)
+        # Ensure Set correctly got 0.0 for missing F1 cell and Ott got 21.0
+        self.assertEqual(hist[0]["month"], "Ago")
+        self.assertAlmostEqual(hist[0]["f1_kwh"], 10.0)
+        self.assertEqual(hist[1]["month"], "Set")
+        self.assertAlmostEqual(hist[1]["f1_kwh"], 0.0)
+        self.assertAlmostEqual(hist[1]["total_kwh"], 15.0)
+        self.assertEqual(hist[2]["month"], "Ott")
+        self.assertAlmostEqual(hist[2]["f1_kwh"], 21.0)
+        self.assertAlmostEqual(hist[2]["pmax_kw"], 4.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+.DS_Store
+*.har
+*.pdf
+*.xlsx
+verifica_*.json
+.storage/
+demo/
