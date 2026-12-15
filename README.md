@@ -1,12 +1,18 @@
-# Alperia for Home Assistant
-
 <p align="center">
-  <strong>Your Alperia electricity contract in Home Assistant:<br>
-  F1/F2/F3 consumption, meter readings, peak power, bills, ARERA cost breakdown, calendar and a native Lovelace card.</strong>
+  <img src="docs/images/icon.svg" alt="" width="80">
 </p>
 
 <p align="center">
-  <a href="https://github.com/fabioscarparo/HomeAssistant-Alperia/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/fabioscarparo/HomeAssistant-Alperia?label=Release&color=00897b"></a>
+  <img src="docs/images/header.svg" alt="Alperia Home Assistant" width="600">
+</p>
+
+<p align="center">
+  <strong>Your Alperia electricity contract in Home Assistant:<br>
+  F1/F2/F3 consumption, meter readings, peak power, bills, ARERA cost breakdown, bill estimator, calendar and native Lovelace cards.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/fabioscarparo/HomeAssistant-Alperia/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/fabioscarparo/HomeAssistant-Alperia?label=Release&color=00547A"></a>
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=fabioscarparo&repository=HomeAssistant-Alperia&category=integration"><img alt="HACS Custom" src="https://img.shields.io/badge/HACS-Custom-41BDF5?logo=homeassistantcommunitystore&logoColor=fff"></a>
   <a href="https://www.home-assistant.io/"><img alt="Home Assistant 2025.10+" src="https://img.shields.io/badge/Home_Assistant-2025.10%2B-18BCF2?logo=homeassistant&logoColor=fff"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-333"></a>
@@ -30,17 +36,23 @@ with zero extra dependencies).
   before expiry), direct debit (SDD) status, and unread portal notifications.
 - **Native Calendar platform**: upcoming bill due dates / SDD debits and tariff
   condition expiry reminders right in Home Assistant's Calendar.
-- **Built-in Lovelace card (`custom:alperia-supply-card`)**: served directly by
-  the integration with content-hash cache busting, native HA light/dark tokens,
-  `<ha-form>` visual device editor, interactive F1/F2/F3 chart, Energy Receipt
+- **Built-in Lovelace cards (`custom:alperia-supply-card` & `custom:alperia-bill-estimate-card`)**:
+  served directly by the integration with content-hash cache busting, native HA
+  light/dark tokens, `<ha-form>` visual device editors, interactive F1/F2/F3 and
+  bill history charts, live monthly bill estimation & simulator, Energy Receipt
   breakdown, and native dialogs.
 - **Italian, English, and German**, following each user's Home Assistant language.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/wall-dark.svg">
+  <img alt="Alperia Lovelace cards on a Home Assistant dashboard: bill estimate with the projected cost and month progress, cost breakdown with ARERA components, bill simulator, supply card with an overdue bill alert, 12-month bills chart, meter readings by F1/F2/F3 band, two compact supply cards and the bill estimate while the integration is offline, with demo data" src="docs/images/wall-light.svg">
+</picture>
 
 ## Quick start
 
 1. [Install](#installation) the integration with HACS and restart Home Assistant.
 2. [Set it up](#setup) with your `customer.alperia.eu` email and password.
-3. Add the **Alperia Luce** card to any dashboard from the card picker.
+3. Add the **Alperia Luce** or **Alperia Stima Bolletta** card to any dashboard from the card picker.
 
 ## Installation
 

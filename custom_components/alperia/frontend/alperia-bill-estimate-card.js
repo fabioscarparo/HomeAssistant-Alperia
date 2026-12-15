@@ -51,11 +51,13 @@ const STRINGS = {
     no_tariffs_title: "Tariffe non ancora disponibili",
     no_tariffs_text: "Attiva l'analisi PDF/Excel nelle opzioni di Alperia per leggere automaticamente i costi unitari dalla tua bolletta.",
     no_sensor_banner: "Collega un sensore kWh mensile nell'editor per il calcolo live: stima attuale basata sul tuo storico.",
-    sensor_unavailable_banner: "Il sensore kWh selezionato non e disponibile: stima temporanea basata sullo storico.",
-    early_month_hint: "Inizio mese: proiezione stimata sullo storico finche non trascorrono almeno 12 ore di consumi.",
+    sensor_unavailable_banner: "Il sensore kWh selezionato non è disponibile: stima temporanea basata sullo storico.",
+    early_month_hint: "Inizio mese: proiezione stimata sullo storico finché non trascorrono almeno 12 ore di consumi.",
     view_projected: "Proiezione",
     view_accrued: "Maturata",
     day_of_month: "Giorno {day}/{total}",
+    ring_of_days: "di {total}",
+    month_progress_label: "Giorno {day} di {total} ({pct}%), {rate}",
     estimated_kwh_sub: "~{kwh} kWh stimati",
     accrued_kwh_sub: "{kwh} kWh finora",
     history_kwh_sub: "{kwh} kWh da storico",
@@ -120,7 +122,7 @@ const STRINGS = {
     group_tariff_tax: "Imposte e canone",
     tariff_energy: "Prezzo energia",
     tariff_losses: "Perdite di rete",
-    tariff_dispatch: "Dispacciamento / capacita",
+    tariff_dispatch: "Dispacciamento / capacità",
     tariff_grid_var: "Rete e oneri di sistema",
     tariff_var_total: "Totale variabile (pre-imposte)",
     tariff_fixed_sale: "Quota fissa vendita",
@@ -134,6 +136,13 @@ const STRINGS = {
     tariff_tv_off: "Non addebitato su questa fornitura",
     close: "Chiudi",
     unavailable: "Non disponibile",
+    offline_title: "Dati Alperia non disponibili",
+    offline_text: "L'integrazione non risponde: la stima in euro torna appena arrivano i dati.",
+    waiting_title: "In attesa dei dati Alperia",
+    waiting_text: "La stima in euro compare dopo il primo aggiornamento dell'integrazione.",
+    waiting_short: "In attesa di dati",
+    open_integration: "Apri integrazione",
+    offline_kwh_sub: "Consumo del mese finora",
     editor_device: "Fornitura Alperia",
     editor_energy_entity: "Sensore kWh del mese corrente (es. Misuratore di consumo mensile)",
     editor_title: "Nome personalizzato (opzionale)",
@@ -145,7 +154,7 @@ const STRINGS = {
     editor_tv_auto: "Automatico (dalla bolletta)",
     editor_tv_always: "Includi (Gen-Ott)",
     editor_tv_never: "Escludi sempre",
-    editor_compact: "Modalita compatta",
+    editor_compact: "Modalità compatta",
   },
   en: {
     card_name: "Alperia · Bill Estimate",
@@ -163,6 +172,8 @@ const STRINGS = {
     view_projected: "Projected",
     view_accrued: "Accrued",
     day_of_month: "Day {day}/{total}",
+    ring_of_days: "of {total}",
+    month_progress_label: "Day {day} of {total} ({pct}%), {rate}",
     estimated_kwh_sub: "~{kwh} kWh projected",
     accrued_kwh_sub: "{kwh} kWh so far",
     history_kwh_sub: "{kwh} kWh from history",
@@ -241,6 +252,13 @@ const STRINGS = {
     tariff_tv_off: "Not charged on this supply",
     close: "Close",
     unavailable: "Unavailable",
+    offline_title: "Alperia data unavailable",
+    offline_text: "The integration is not responding: the euro estimate returns as soon as data arrives.",
+    waiting_title: "Waiting for Alperia data",
+    waiting_text: "The euro estimate appears after the integration's first update.",
+    waiting_short: "Waiting for data",
+    open_integration: "Open integration",
+    offline_kwh_sub: "Usage this month so far",
     editor_device: "Alperia Supply",
     editor_energy_entity: "Current-month kWh sensor (e.g. Monthly Utility Meter)",
     editor_title: "Custom name (optional)",
@@ -270,6 +288,8 @@ const STRINGS = {
     view_projected: "Prognose",
     view_accrued: "Bisher",
     day_of_month: "Tag {day}/{total}",
+    ring_of_days: "von {total}",
+    month_progress_label: "Tag {day} von {total} ({pct} %), {rate}",
     estimated_kwh_sub: "~{kwh} kWh prognostiziert",
     accrued_kwh_sub: "{kwh} kWh bisher",
     history_kwh_sub: "{kwh} kWh aus Verlauf",
@@ -348,6 +368,13 @@ const STRINGS = {
     tariff_tv_off: "Für diese Lieferstelle nicht berechnet",
     close: "Schließen",
     unavailable: "Nicht verfügbar",
+    offline_title: "Alperia-Daten nicht verfügbar",
+    offline_text: "Die Integration antwortet nicht: die Schätzung in Euro erscheint wieder, sobald Daten eintreffen.",
+    waiting_title: "Warten auf Alperia-Daten",
+    waiting_text: "Die Schätzung in Euro erscheint nach der ersten Aktualisierung der Integration.",
+    waiting_short: "Warten auf Daten",
+    open_integration: "Integration öffnen",
+    offline_kwh_sub: "Verbrauch diesen Monat bisher",
     editor_device: "Alperia-Lieferstelle",
     editor_energy_entity: "Monatlicher kWh-Sensor (z. B. Verbrauchszähler)",
     editor_title: "Eigener Name (optional)",
@@ -390,9 +417,10 @@ function getStrings(hass) {
 }
 
 function resolveNumberLocale(hass) {
+  // Same mapping as Home Assistant's numberFormatToLocale and alperia-card.js
   const nf = hass?.locale?.number_format;
-  if (nf === "comma_decimal") return "it-IT";
-  if (nf === "decimal_comma") return "en-US";
+  if (nf === "comma_decimal") return "en-US";
+  if (nf === "decimal_comma") return "de-DE";
   if (nf === "space_comma") return "fr-FR";
   return hass?.locale?.language || hass?.language || "it-IT";
 }
@@ -402,7 +430,8 @@ function fmtNum(hass, value, maxFrac = 2, minFrac = 0) {
     return "-";
   }
   const locale = resolveNumberLocale(hass);
-  const key = `${locale}|${minFrac}|${maxFrac}`;
+  const grouping = hass?.locale?.number_format !== "none";
+  const key = `${locale}|${minFrac}|${maxFrac}|${grouping ? 1 : 0}`;
   try {
     let nf = _nfCache.get(key);
     if (!nf) {
@@ -410,6 +439,7 @@ function fmtNum(hass, value, maxFrac = 2, minFrac = 0) {
       nf = new Intl.NumberFormat(locale, {
         minimumFractionDigits: minFrac,
         maximumFractionDigits: maxFrac,
+        useGrouping: grouping,
       });
       _nfCache.set(key, nf);
     }
@@ -604,6 +634,24 @@ function donutChartHtml(segments, size, stroke, centerHtml, ariaLabel) {
         ${arcs.join("")}
       </svg>
       <div class="donut-inner">${centerHtml}</div>
+    </div>
+  `;
+}
+
+// Single-value SVG ring (month elapsed), same look as ringGaugeHtml in alperia-card.js
+function ringHtml(pct, size, stroke, centerHtml) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const val = Math.max(0, Math.min(100, Number(pct) || 0));
+  const dash = (c * val) / 100;
+  const mid = size / 2;
+  return `
+    <div class="ring" style="width:${size}px;height:${size}px" aria-hidden="true">
+      <svg viewBox="0 0 ${size} ${size}">
+        <circle class="ring-track" cx="${mid}" cy="${mid}" r="${r.toFixed(2)}" stroke-width="${stroke}"></circle>
+        ${val > 0 ? `<circle class="ring-value" cx="${mid}" cy="${mid}" r="${r.toFixed(2)}" stroke-width="${stroke}" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 ${mid} ${mid})"></circle>` : ""}
+      </svg>
+      <div class="ring-inner">${centerHtml}</div>
     </div>
   `;
 }
@@ -1073,7 +1121,7 @@ const CARD_STYLES = `
     justify-content: center;
     border-radius: var(--ha-tile-icon-border-radius, var(--ha-border-radius-pill, 9999px));
     color: var(--tile-color);
-    --mdc-icon-size: 22px;
+    --mdc-icon-size: 24px;
   }
 
   .tile-icon::before {
@@ -1126,7 +1174,8 @@ const CARD_STYLES = `
   .alert {
     position: relative;
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: var(--ha-space-2, 8px);
     padding: var(--ha-space-3, 12px);
     border-radius: var(--ha-border-radius-lg, 12px);
@@ -1153,16 +1202,17 @@ const CARD_STYLES = `
 
   .alert > ha-icon {
     flex: none;
+    margin-block: 0;
     color: var(--alert-color);
     --mdc-icon-size: 20px;
   }
 
   .alert-text {
-    flex: 1;
+    flex: 1 1 180px;
     min-width: 0;
-    font-size: var(--ha-font-size-s, 12px);
-    line-height: 16px;
-    color: var(--secondary-text-color, #727272);
+    font-size: var(--ha-font-size-m, 14px);
+    line-height: 20px;
+    color: var(--primary-text-color, #212121);
   }
 
   .alert-title {
@@ -1179,11 +1229,16 @@ const CARD_STYLES = `
     justify-content: center;
     gap: 4px;
     min-height: 36px;
-    padding: 0 10px;
+    padding: 0 12px;
     border-radius: var(--ha-border-radius-pill, 9999px);
-    font-size: var(--ha-font-size-s, 12px);
+    font-size: var(--ha-font-size-m, 14px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--card-accent);
+  }
+
+  .alert > .text-button {
+    align-self: center;
+    margin-inline-start: auto;
   }
 
   .text-button:hover {
@@ -1220,7 +1275,7 @@ const CARD_STYLES = `
     justify-content: center;
     gap: 6px;
     border-radius: calc(var(--radius) - 4px);
-    font-size: var(--ha-font-size-s, 12px);
+    font-size: var(--ha-font-size-m, 14px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--primary-text-color, #212121);
     --mdc-icon-size: 18px;
@@ -1263,10 +1318,10 @@ const CARD_STYLES = `
     position: relative;
     border-radius: var(--ha-border-radius-lg, 12px);
     overflow: hidden;
-    padding: 14px;
+    padding: var(--ha-space-4, 16px);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--ha-space-4, 16px);
   }
 
   .stage-wrap::before {
@@ -1286,8 +1341,7 @@ const CARD_STYLES = `
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--ha-space-3, 12px);
-    min-height: 84px;
+    gap: var(--ha-space-4, 16px);
   }
 
   .hero-main {
@@ -1295,25 +1349,36 @@ const CARD_STYLES = `
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--ha-space-1, 4px);
   }
 
   .hero-amount {
-    font-size: var(--ha-font-size-3xl, 28px);
-    font-weight: var(--ha-font-weight-medium, 500);
-    line-height: 34px;
-    letter-spacing: -0.3px;
+    display: flex;
+    align-items: baseline;
+    gap: var(--ha-space-1, 4px);
+    line-height: var(--ha-line-height-condensed, 1.2);
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
+  }
+
+  .hero-amount .number {
+    font-size: var(--ha-font-size-4xl, 32px);
+    font-weight: var(--ha-font-weight-medium, 500);
+    letter-spacing: -0.3px;
+  }
+
+  .hero-amount .unit {
+    font-size: var(--ha-font-size-xl, 20px);
+    color: var(--secondary-text-color, #727272);
   }
 
   .hero-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    font-size: var(--ha-font-size-s, 12px);
-    line-height: 16px;
+    gap: 2px 6px;
+    font-size: var(--ha-font-size-m, 14px);
+    line-height: 20px;
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color, #727272);
   }
@@ -1323,9 +1388,22 @@ const CARD_STYLES = `
     color: var(--primary-text-color, #212121);
   }
 
+  /* Phone width: kWh and cost per kWh on two lines, without the dot */
+  @container (max-width: 360px) {
+    .hero-meta {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+    .hero-meta .sep {
+      display: none;
+    }
+  }
+
   .hero-subline {
-    font-size: var(--ha-font-size-xs, 11px);
+    font-size: var(--ha-font-size-s, 12px);
     line-height: 16px;
+    letter-spacing: 0.2px;
     color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
   }
@@ -1376,59 +1454,96 @@ const CARD_STYLES = `
   }
 
   .donut-big {
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: var(--ha-font-size-l, 16px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--primary-text-color, #212121);
   }
 
   .donut-small {
-    font-size: 10px;
+    font-size: var(--ha-font-size-s, 12px);
     color: var(--secondary-text-color, #727272);
   }
 
-  /* Month progress line */
-  .progress-block {
+  /* Month ring: days elapsed, like the ring gauges of alperia-supply-card */
+  .month {
+    flex: none;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    align-items: center;
+    gap: var(--ha-space-1, 4px);
+    border-radius: var(--ha-border-radius-lg, 12px);
   }
 
-  .progress-head {
+  button.month:hover .ring-track {
+    stroke-opacity: 0.3;
+  }
+
+  .ring {
+    position: relative;
+  }
+
+  .ring svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .ring-track {
+    fill: none;
+    stroke: var(--card-accent);
+    stroke-opacity: 0.2;
+    transition: stroke-opacity 180ms ease-in-out;
+  }
+
+  .ring-value {
+    fill: none;
+    stroke: var(--card-accent);
+    stroke-linecap: round;
+    transition: stroke-dasharray 220ms ease;
+  }
+
+  .ring-inner {
+    position: absolute;
+    inset: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: var(--ha-font-size-xs, 11px);
-    line-height: 14px;
-    color: var(--secondary-text-color, #727272);
+    justify-content: center;
+    line-height: var(--ha-line-height-condensed, 1.2);
     font-variant-numeric: tabular-nums;
   }
 
-  .progress-track {
-    height: 6px;
-    border-radius: var(--ha-border-radius-pill, 9999px);
-    background: var(--divider-color, rgba(127, 127, 127, 0.2));
-    overflow: hidden;
+  .ring-day {
+    font-size: var(--ha-font-size-xl, 20px);
+    font-weight: var(--ha-font-weight-medium, 500);
+    color: var(--primary-text-color, #212121);
   }
 
-  .progress-fill {
-    height: 100%;
-    border-radius: inherit;
-    background: var(--card-accent);
-    transition: width 220ms ease;
+  .ring-total {
+    font-size: var(--ha-font-size-s, 12px);
+    color: var(--secondary-text-color, #727272);
+  }
+
+  .month-pace {
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 16px;
+    font-weight: var(--ha-font-weight-medium, 500);
+    font-variant-numeric: tabular-nums;
+    color: var(--secondary-text-color, #727272);
+    white-space: nowrap;
   }
 
   /* ARERA split bar + legend */
   .split-block {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--ha-space-2, 8px);
   }
 
   .split-bar {
     display: flex;
     gap: 2px;
-    height: 6px;
+    height: 8px;
     border-radius: var(--ha-border-radius-pill, 9999px);
     overflow: hidden;
   }
@@ -1487,8 +1602,8 @@ const CARD_STYLES = `
     justify-content: center;
     gap: 2px;
     min-width: 0;
-    height: 52px;
-    padding: 0 12px;
+    min-height: 58px;
+    padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
     border-radius: var(--radius);
     text-align: start;
     overflow: hidden;
@@ -1513,7 +1628,8 @@ const CARD_STYLES = `
   }
 
   .quick-label {
-    font-size: var(--ha-font-size-xs, 10px);
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 16px;
     letter-spacing: 0.4px;
     color: var(--secondary-text-color, #727272);
     white-space: nowrap;
@@ -1521,18 +1637,21 @@ const CARD_STYLES = `
     text-overflow: ellipsis;
   }
 
+  /* When the value and its note do not fit side by side, the note wraps
+     under it instead of cutting the value */
   .quick-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    column-gap: 6px;
     min-width: 0;
   }
 
   .quick-value {
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: var(--ha-font-size-l, 16px);
     font-weight: var(--ha-font-weight-medium, 500);
-    line-height: 20px;
+    line-height: 22px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -1541,7 +1660,8 @@ const CARD_STYLES = `
 
   .quick-sub {
     flex: none;
-    font-size: var(--ha-font-size-xs, 10px);
+    margin-inline-start: auto;
+    font-size: var(--ha-font-size-s, 12px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
@@ -1572,10 +1692,10 @@ const CARD_STYLES = `
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 8px 4px 6px;
+    gap: var(--ha-space-1, 4px);
+    padding: var(--ha-space-2, 8px) var(--ha-space-1, 4px);
     border-radius: var(--radius);
-    font-size: var(--ha-font-size-xs, 10px);
+    font-size: var(--ha-font-size-s, 12px);
     font-weight: var(--ha-font-weight-medium, 500);
     letter-spacing: 0.2px;
     color: var(--secondary-text-color, #727272);
@@ -2036,6 +2156,8 @@ class AlperiaBillEstimateCard extends HTMLElement {
     this._bound = false;
     this._entityMap = {};
     this._deviceName = "";
+    this._anyEntityId = "";
+    this._restoredCount = 0;
   }
 
   static getConfigElement() {
@@ -2148,13 +2270,21 @@ class AlperiaBillEstimateCard extends HTMLElement {
 
     const dev = deviceId && hass.devices ? hass.devices[deviceId] : null;
     const deviceName = dev?.name_by_user || dev?.name || "";
+    // An entity of the device for more-info when nothing is usable, and how many
+    // were left restored (the integration did not load)
+    let anyEntityId = "";
+    let restoredCount = 0;
 
     if (deviceId && hass.entities) {
       for (const [eid, entry] of Object.entries(hass.entities)) {
         if (!entry || entry.device_id !== deviceId) continue;
         const stateObj = hass.states?.[eid];
-        if (stateObj?.attributes?.restored === true) continue;
         const key = entry.translation_key || KNOWN_KEYS.find((k) => eid.endsWith(`_${k}`));
+        if (!anyEntityId || key === "effective_kwh_cost") anyEntityId = eid;
+        if (stateObj?.attributes?.restored === true) {
+          restoredCount++;
+          continue;
+        }
         if (!key) continue;
         const existing = map[key];
         if (!existing || (!isUsableState(existing.stateObj) && isUsableState(stateObj))) {
@@ -2162,7 +2292,17 @@ class AlperiaBillEstimateCard extends HTMLElement {
         }
       }
     }
-    return { map, deviceId, deviceName };
+    return { map, deviceId, deviceName, anyEntityId, restoredCount };
+  }
+
+  // "ok"; "offline" when the estimate entities are unavailable or were left
+  // restored because the integration did not load; "waiting" when they are only
+  // unknown (first update still pending)
+  _dataState() {
+    const items = KNOWN_KEYS.map((k) => this._entityMap[k]).filter(Boolean);
+    if (items.length === 0) return this._restoredCount > 0 ? "offline" : "ok";
+    if (items.some((e) => isUsableState(e.stateObj))) return "ok";
+    return items.some((e) => !e.stateObj || e.stateObj.state === "unavailable") ? "offline" : "waiting";
   }
 
   _computeSignature(map, deviceName) {
@@ -2170,9 +2310,10 @@ class AlperiaBillEstimateCard extends HTMLElement {
     const now = getZonedNow(hass);
     const energyEid = this._config.energy_entity || "";
     const energySt = energyEid ? hass?.states?.[energyEid] : null;
+    // The open sheet is not part of the signature: opening or closing it redraws
+    // only the dialog, and the first hass update after that must not redraw again.
     const parts = [
       this._viewMode,
-      this._activeSheet || "",
       this._config.title || "",
       this._config.subtitle || "",
       this._config.icon || "",
@@ -2187,6 +2328,7 @@ class AlperiaBillEstimateCard extends HTMLElement {
       String(Boolean(hass?.themes?.darkMode)),
       hass?.themes?.theme || "",
       String(hass?.user?.is_admin !== false),
+      `restored:${this._restoredCount}`,
     ];
     for (const k of KNOWN_KEYS) {
       const item = map[k];
@@ -2199,9 +2341,11 @@ class AlperiaBillEstimateCard extends HTMLElement {
 
   _update(force) {
     if (!this._hass || !this.shadowRoot) return;
-    const { map, deviceName } = this._resolveDeviceEntities();
+    const { map, deviceName, anyEntityId, restoredCount } = this._resolveDeviceEntities();
     this._entityMap = map;
     this._deviceName = deviceName;
+    this._anyEntityId = anyEntityId || "";
+    this._restoredCount = restoredCount || 0;
 
     const sig = this._computeSignature(map, deviceName);
     if (!force && sig === this._lastSig) return;
@@ -2291,8 +2435,8 @@ class AlperiaBillEstimateCard extends HTMLElement {
         const nextView = btn.dataset.view;
         if (nextView && nextView !== this._viewMode) {
           this._viewMode = nextView;
-          this._lastSig = "";
-          this._render();
+          // Recompute the signature, so the next hass update does not redraw again
+          this._update(true);
         }
       } else if (action === "sheet") {
         const sheetId = btn.dataset.sheet;
@@ -2450,7 +2594,7 @@ class AlperiaBillEstimateCard extends HTMLElement {
     this.style.setProperty("--card-accent", rgbCss(palette.base));
 
     const hasAnyEntity = Object.keys(this._entityMap).length > 0;
-    if (!hasAnyEntity) {
+    if (!hasAnyEntity && !this._restoredCount) {
       const isAdmin = hass?.user?.is_admin !== false;
       const hasIntegration = Object.values(hass?.entities || {}).some(
         (e) => e?.platform === INTEGRATION_DOMAIN
@@ -2471,15 +2615,19 @@ class AlperiaBillEstimateCard extends HTMLElement {
       return;
     }
 
+    const dataState = this._dataState();
+    if (dataState !== "ok") {
+      this._renderUnavailable(root, t, dataState);
+      return;
+    }
+
     const ctx = this._computeContext();
     const isProjected = this._viewMode === "projected";
     const activeBill = isProjected ? ctx.projectedBill : ctx.accruedBill;
     const activeKwh = isProjected ? ctx.projectedKwh : ctx.accruedKwh;
 
     const title = (this._config.title || "").trim() || t.default_title;
-    const defaultSubtitle = `${fmtMonthName(hass, ctx.now.month)} ${ctx.now.year} · ${t.day_of_month
-      .replace("{day}", String(ctx.now.day))
-      .replace("{total}", String(ctx.now.daysInMonth))}`;
+    const defaultSubtitle = `${fmtMonthName(hass, ctx.now.month)} ${ctx.now.year}`;
     const subtitle = (this._config.subtitle || "").trim() || defaultSubtitle;
     const iconName = this._config.icon || "mdi:receipt-text-clock-outline";
 
@@ -2554,17 +2702,7 @@ class AlperiaBillEstimateCard extends HTMLElement {
         ? `${fmtNum(hass, activeBill.costo_medio_kwh, 2, 2)} ${t.per_kwh_short}`
         : "-";
 
-    const donutCenter = `
-      <span class="donut-big">${escapeHtml(fmtNum(hass, activeBill.kwh, 0))}</span>
-      <span class="donut-small">kWh</span>
-    `;
-    const donutHtml = donutChartHtml(
-      segs,
-      82,
-      8,
-      donutCenter,
-      `${fmtMoney(hass, activeBill.totale_da_pagare)} (${activeBill.kwh} kWh)`
-    );
+    const monthHtml = this._monthHtml(ctx, t, true);
 
     const compareRef = ctx.avgMonthlyBill ?? ctx.lastInvoiceAmount;
     const compareLabel = ctx.avgMonthlyBill !== null ? t.vs_avg : t.vs_last;
@@ -2587,10 +2725,13 @@ class AlperiaBillEstimateCard extends HTMLElement {
       <div class="stage-wrap">
         <div class="hero-row">
           <div class="hero-main">
-            <span class="hero-amount">${escapeHtml(fmtMoney(hass, activeBill.totale_da_pagare))}</span>
+            <span class="hero-amount">
+              <span class="number">${escapeHtml(fmtNum(hass, activeBill.totale_da_pagare, 2, 2))}</span>
+              <span class="unit">€</span>
+            </span>
             <div class="hero-meta">
               <span>${escapeHtml(kwhSub)}</span>
-              <span>·</span>
+              <span class="sep" aria-hidden="true">·</span>
               <strong>${escapeHtml(unitCostStr)}</strong>
             </div>
             ${
@@ -2599,16 +2740,7 @@ class AlperiaBillEstimateCard extends HTMLElement {
                 : compareHtml
             }
           </div>
-          ${donutHtml}
-        </div>
-        <div class="progress-block">
-          <div class="progress-head">
-            <span>${escapeHtml(t.month_progress)} · ${Math.round(ctx.progressPct)}%</span>
-            <span>${escapeHtml(t.daily_pace.replace("{rate}", fmtNum(hass, ctx.dailyPace, 1)))}</span>
-          </div>
-          <div class="progress-track" role="progressbar" aria-valuenow="${Math.round(ctx.progressPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${escapeHtml(t.month_progress)}">
-            <div class="progress-fill" style="width:${ctx.progressPct.toFixed(1)}%"></div>
-          </div>
+          ${monthHtml}
         </div>
         <div class="split-block">
           <div class="split-bar" aria-hidden="true">
@@ -2718,9 +2850,106 @@ class AlperiaBillEstimateCard extends HTMLElement {
 
     root.innerHTML = `${headerHtml}${noticeHtml}${segmentedHtml}${stageHtml}${quickHtml}${menuHtml}`;
 
-    if (this._activeSheet) {
+    if (this._activeSheet === "simulatore") {
+      // Keep the slider and the month select: a state change must not end a drag
+      this._updateSimulatorOutput();
+    } else if (this._activeSheet) {
       this._renderSheet();
     }
+  }
+
+  // Month ring (days elapsed) with the daily pace under it; tap opens the kWh sensor
+  _monthHtml(ctx, t, showPace) {
+    const hass = this._hass;
+    const paceStr = t.daily_pace.replace("{rate}", fmtNum(hass, ctx.dailyPace, 1));
+    const monthLabel = `${t.month_progress}: ${t.month_progress_label
+      .replace("{day}", String(ctx.now.day))
+      .replace("{total}", String(ctx.now.daysInMonth))
+      .replace("{pct}", String(Math.round(ctx.progressPct)))
+      .replace("{rate}", showPace ? paceStr : "")
+      .replace(/,\s*$/, "")}`;
+    const monthKey = ctx.hasConfiguredSensor ? ctx.energyEid : "last_billed_consumption";
+    return `
+      <button type="button" class="month" data-action="more-info" data-key="${escapeHtml(monthKey)}" aria-label="${escapeHtml(monthLabel)}">
+        ${ringHtml(
+          ctx.progressPct,
+          76,
+          7,
+          `<span class="ring-day">${escapeHtml(String(ctx.now.day))}</span>
+           <span class="ring-total">${escapeHtml(t.ring_of_days.replace("{total}", String(ctx.now.daysInMonth)))}</span>`
+        )}
+        ${showPace ? `<span class="month-pace">${escapeHtml(paceStr)}</span>` : ""}
+      </button>
+    `;
+  }
+
+  // -------------------------------------------------------------------------
+  // Alperia data unavailable: no estimate in euro, only what is still true
+  // (the live kWh sensor and the days of the month)
+  // -------------------------------------------------------------------------
+  _renderUnavailable(root, t, state) {
+    const hass = this._hass;
+    if (this._activeSheet) this._closeSheet();
+    const ctx = this._computeContext();
+    const isAdmin = hass?.user?.is_admin !== false;
+    const offline = state === "offline";
+
+    const title = (this._config.title || "").trim() || t.default_title;
+    const subtitle = (this._config.subtitle || "").trim() || (offline ? t.unavailable : t.waiting_short);
+    const iconName = this._config.icon || "mdi:receipt-text-clock-outline";
+    const infoEid = this._entityMap.effective_kwh_cost?.entityId || this._anyEntityId;
+    const tileInner = `
+      <div class="tile-icon">
+        <ha-icon icon="${escapeHtml(iconName)}" aria-hidden="true"></ha-icon>
+      </div>
+      <div class="tile-info">
+        <span class="primary">${escapeHtml(title)}</span>
+        <span class="secondary">${escapeHtml(subtitle)}</span>
+      </div>
+    `;
+    const headerHtml = `
+      <div class="tile" style="--tile-color:var(--state-unavailable-color, var(--disabled-text-color, #bdbdbd))">
+        ${
+          infoEid
+            ? `<button type="button" class="tile-main" data-action="more-info" data-key="${escapeHtml(infoEid)}">${tileInner}</button>`
+            : `<div class="tile-main">${tileInner}</div>`
+        }
+      </div>
+    `;
+
+    const alertHtml = `
+      <div class="alert ${offline ? "warning" : ""}" role="status">
+        <ha-icon icon="${offline ? "mdi:cloud-off-outline" : "mdi:timer-sand"}" aria-hidden="true"></ha-icon>
+        <div class="alert-text">
+          <div class="alert-title">${escapeHtml(offline ? t.offline_title : t.waiting_title)}</div>
+          <div>${escapeHtml(offline ? t.offline_text : t.waiting_text)}</div>
+        </div>
+        ${
+          offline && isAdmin
+            ? `<button type="button" class="text-button" data-action="setup" data-url="${URL_INTEGRATION}">${escapeHtml(t.open_integration)}</button>`
+            : ""
+        }
+      </div>
+    `;
+
+    const stageHtml = ctx.hasLiveSensor
+      ? `
+        <div class="stage-wrap">
+          <div class="hero-row">
+            <div class="hero-main">
+              <span class="hero-amount">
+                <span class="number">${escapeHtml(fmtNum(hass, ctx.accruedKwh, 0))}</span>
+                <span class="unit">kWh</span>
+              </span>
+              <div class="hero-meta"><span>${escapeHtml(t.offline_kwh_sub)}</span></div>
+            </div>
+            ${this._monthHtml(ctx, t, !ctx.earlyMonthFallback)}
+          </div>
+        </div>
+      `
+      : "";
+
+    root.innerHTML = `${headerHtml}${alertHtml}${stageHtml}`;
   }
 
   // -------------------------------------------------------------------------

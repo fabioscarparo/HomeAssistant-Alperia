@@ -12,3 +12,4 @@ venv/
 verifica_*.json
 .storage/
 demo/
+docs/images/cards/

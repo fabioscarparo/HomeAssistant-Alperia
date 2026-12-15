@@ -1,5 +1,5 @@
 # Validation workflow: HACS, Hassfest, Ruff lint, and unit tests.
-# Note: `ignore: brands` skips the brand-asset check until a brand icon is added.
+# Both HACS and Hassfest checks run without any ignored checks.
 name: Validate
 
 on:
@@ -20,7 +20,6 @@ jobs:
         uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
 
   hassfest:
     name: Hassfest

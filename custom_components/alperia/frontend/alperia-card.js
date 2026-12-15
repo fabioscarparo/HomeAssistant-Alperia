@@ -97,6 +97,10 @@ const STRINGS = {
     unavailable: "Non disponibile",
     offline_title: "Fornitura non disponibile",
     offline_text: "Controlla la connessione dell'integrazione Alperia.",
+    waiting_title: "In attesa dei dati Alperia",
+    waiting_text: "I dati della fornitura compaiono dopo il primo aggiornamento dell'integrazione.",
+    waiting_short: "In attesa di dati",
+    open_integration: "Apri integrazione",
     mode_consumi: "Consumi",
     mode_bollette: "Bollette",
     sheet_bollette: "Bollette",
@@ -242,6 +246,10 @@ const STRINGS = {
     unavailable: "Unavailable",
     offline_title: "Supply unavailable",
     offline_text: "Check the Alperia integration connection.",
+    waiting_title: "Waiting for Alperia data",
+    waiting_text: "Supply data appears after the integration's first update.",
+    waiting_short: "Waiting for data",
+    open_integration: "Open integration",
     mode_consumi: "Usage",
     mode_bollette: "Bills",
     sheet_bollette: "Bills",
@@ -387,6 +395,10 @@ const STRINGS = {
     unavailable: "Nicht verfügbar",
     offline_title: "Lieferstelle nicht verfügbar",
     offline_text: "Verbindung der Alperia-Integration prüfen.",
+    waiting_title: "Warten auf Alperia-Daten",
+    waiting_text: "Die Daten der Lieferstelle erscheinen nach der ersten Aktualisierung der Integration.",
+    waiting_short: "Warten auf Daten",
+    open_integration: "Integration öffnen",
     mode_consumi: "Verbrauch",
     mode_bollette: "Rechnungen",
     sheet_bollette: "Rechnungen",
@@ -908,7 +920,7 @@ const CARD_STYLES = `
     justify-content: center;
     border-radius: var(--ha-tile-icon-border-radius, var(--ha-border-radius-pill, 9999px));
     color: var(--tile-color);
-    --mdc-icon-size: 22px;
+    --mdc-icon-size: 24px;
   }
 
   .tile-icon::before {
@@ -982,7 +994,8 @@ const CARD_STYLES = `
   .alert {
     position: relative;
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: var(--ha-space-2, 8px);
     padding: var(--ha-space-3, 12px);
     border-radius: var(--ha-border-radius-lg, 12px);
@@ -1010,11 +1023,11 @@ const CARD_STYLES = `
   }
 
   .alert-text {
-    flex: 1;
+    flex: 1 1 180px;
     min-width: 0;
-    font-size: var(--ha-font-size-s, 12px);
-    line-height: 16px;
-    color: var(--secondary-text-color, #727272);
+    font-size: var(--ha-font-size-m, 14px);
+    line-height: 20px;
+    color: var(--primary-text-color, #212121);
   }
 
   .alert-title {
@@ -1032,11 +1045,14 @@ const CARD_STYLES = `
     --alert-color: var(--error-color, #db4437);
   }
 
-  .alert-actions {
+  .alert-actions,
+  .alert > .text-button {
     flex: none;
     display: flex;
     align-items: center;
+    align-self: center;
     gap: 2px;
+    margin-inline-start: auto;
   }
 
   .alert-dismiss {
@@ -1066,9 +1082,9 @@ const CARD_STYLES = `
     gap: 4px;
     min-height: 36px;
     min-width: 36px;
-    padding: 0 10px;
+    padding: 0 12px;
     border-radius: var(--ha-border-radius-pill, 9999px);
-    font-size: var(--ha-font-size-s, 12px);
+    font-size: var(--ha-font-size-m, 14px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--card-accent);
     --mdc-icon-size: 18px;
@@ -1289,7 +1305,7 @@ const CARD_STYLES = `
     height: 24px;
     padding: 0 8px;
     border-radius: var(--ha-border-radius-pill, 9999px);
-    font-size: 11px;
+    font-size: var(--ha-font-size-s, 12px);
     font-weight: var(--ha-font-weight-medium, 500);
     line-height: 24px;
     color: var(--secondary-text-color, #727272);
@@ -1328,13 +1344,13 @@ const CARD_STYLES = `
   .chart svg .ylab {
     text-anchor: end;
     fill: var(--secondary-text-color, #727272);
-    font-size: 11px;
+    font-size: var(--ha-font-size-s, 12px);
   }
 
   .chart svg .xlab {
     text-anchor: middle;
     fill: var(--secondary-text-color, #727272);
-    font-size: 11px;
+    font-size: var(--ha-font-size-s, 12px);
   }
 
   .chart svg .grid {
@@ -1497,7 +1513,7 @@ const CARD_STYLES = `
     padding: 16px;
     text-align: center;
     color: var(--secondary-text-color, #727272);
-    font-size: var(--ha-font-size-s, 12px);
+    font-size: var(--ha-font-size-m, 14px);
     --mdc-icon-size: 32px;
   }
 
@@ -1531,7 +1547,7 @@ const CARD_STYLES = `
     justify-content: center;
     gap: 6px;
     border-radius: calc(var(--radius) - 4px);
-    font-size: var(--ha-font-size-s, 12px);
+    font-size: var(--ha-font-size-m, 14px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--primary-text-color, #212121);
     --mdc-icon-size: 18px;
@@ -1597,8 +1613,8 @@ const CARD_STYLES = `
     justify-content: center;
     gap: 2px;
     min-width: 0;
-    height: 52px;
-    padding: 0 12px;
+    min-height: 58px;
+    padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
     border-radius: var(--radius);
     text-align: start;
     overflow: hidden;
@@ -1623,7 +1639,8 @@ const CARD_STYLES = `
   }
 
   .quick-label {
-    font-size: var(--ha-font-size-xs, 10px);
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 16px;
     letter-spacing: 0.4px;
     color: var(--secondary-text-color, #727272);
     white-space: nowrap;
@@ -1631,18 +1648,21 @@ const CARD_STYLES = `
     text-overflow: ellipsis;
   }
 
+  /* When the value and its note do not fit side by side, the note wraps
+     under it instead of cutting the value */
   .quick-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    column-gap: 6px;
     min-width: 0;
   }
 
   .quick-value {
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: var(--ha-font-size-l, 16px);
     font-weight: var(--ha-font-weight-medium, 500);
-    line-height: 20px;
+    line-height: 22px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -1651,7 +1671,8 @@ const CARD_STYLES = `
 
   .quick-sub {
     flex: none;
-    font-size: var(--ha-font-size-xs, 10px);
+    margin-inline-start: auto;
+    font-size: var(--ha-font-size-s, 12px);
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--secondary-text-color, #727272);
     font-variant-numeric: tabular-nums;
@@ -1682,10 +1703,10 @@ const CARD_STYLES = `
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 8px 2px 6px;
+    gap: var(--ha-space-1, 4px);
+    padding: var(--ha-space-2, 8px) 2px;
     border-radius: var(--radius);
-    font-size: var(--ha-font-size-xs, 10px);
+    font-size: var(--ha-font-size-s, 12px);
     font-weight: var(--ha-font-weight-medium, 500);
     letter-spacing: 0.2px;
     color: var(--secondary-text-color, #727272);
@@ -2026,7 +2047,7 @@ const CARD_STYLES = `
   }
 
   .mt-summary-pct small {
-    font-size: var(--ha-font-size-xs, 10px);
+    font-size: var(--ha-font-size-s, 12px);
     color: var(--secondary-text-color, #727272);
   }
 
@@ -2275,6 +2296,8 @@ class AlperiaSupplyCard extends HTMLElement {
     this._bound = false;
     this._entityMap = {};
     this._deviceName = "";
+    this._anyEntityId = "";
+    this._restoredCount = 0;
     this._chartWidth = 0;
     this._hoverIdx = null;
     this._ro = null;
@@ -2523,12 +2546,21 @@ class AlperiaSupplyCard extends HTMLElement {
     const dev = deviceId && hass.devices ? hass.devices[deviceId] : null;
     const deviceName = dev?.name_by_user || dev?.name || "";
 
+    // An entity of the device for more-info when nothing is usable, and how many
+    // were left restored (the integration did not load)
+    let anyEntityId = "";
+    let restoredCount = 0;
+
     if (deviceId && hass.entities) {
       const candidates = [];
       for (const [eid, entry] of Object.entries(hass.entities)) {
         if (!entry || entry.device_id !== deviceId) continue;
         const stateObj = hass.states?.[eid];
-        if (stateObj?.attributes?.restored === true) continue;
+        if (!anyEntityId || entry.translation_key === "offer_name") anyEntityId = eid;
+        if (stateObj?.attributes?.restored === true) {
+          restoredCount++;
+          continue;
+        }
         candidates.push({ eid, entry, stateObj });
       }
 
@@ -2545,7 +2577,19 @@ class AlperiaSupplyCard extends HTMLElement {
       }
     }
 
-    return { map, deviceId, deviceName };
+    return { map, deviceId, deviceName, anyEntityId, restoredCount };
+  }
+
+  // "ok"; "offline" when the entities are unavailable or were left restored
+  // because the integration did not load; "waiting" when they are only unknown
+  // (first update still pending). The refresh button is "unknown" until pressed.
+  _dataState() {
+    const items = Object.entries(this._entityMap)
+      .filter(([key]) => key !== "refresh_data")
+      .map(([, item]) => item);
+    if (items.length === 0) return this._restoredCount > 0 ? "offline" : "ok";
+    if (items.some((e) => isUsableState(e.stateObj))) return "ok";
+    return items.some((e) => !e.stateObj || e.stateObj.state === "unavailable") ? "offline" : "waiting";
   }
 
   _computeSignature(map, deviceName) {
@@ -2555,8 +2599,8 @@ class AlperiaSupplyCard extends HTMLElement {
       this._chartRange,
       String(this._selectedYear ?? ""),
       String(this._pinnedIdx ?? ""),
-      this._activeSheet || "",
-      [...this._expandedBills].sort().join(","),
+      // The open sheet and the expanded bills only change the dialog, which is
+      // redrawn directly: in the signature they cost a second full redraw.
       this._config.title || "",
       this._config.subtitle || "",
       this._config.icon || "",
@@ -2571,6 +2615,7 @@ class AlperiaSupplyCard extends HTMLElement {
       String(Boolean(hass?.themes?.darkMode)),
       hass?.themes?.theme || "",
       String(hass?.user?.is_admin !== false),
+      `restored:${this._restoredCount}`,
     ];
     for (const k of KNOWN_KEYS) {
       const item = map[k];
@@ -2591,9 +2636,11 @@ class AlperiaSupplyCard extends HTMLElement {
 
   _update(force) {
     if (!this._hass || !this.shadowRoot) return;
-    const { map, deviceName } = this._resolveDeviceEntities();
+    const { map, deviceName, anyEntityId, restoredCount } = this._resolveDeviceEntities();
     this._entityMap = map;
     this._deviceName = deviceName;
+    this._anyEntityId = anyEntityId || "";
+    this._restoredCount = restoredCount || 0;
 
     const sig = this._computeSignature(map, deviceName);
     if (!force && sig === this._lastSig) {
@@ -2848,8 +2895,7 @@ class AlperiaSupplyCard extends HTMLElement {
           this._chartMode = nextMode;
           this._hoverIdx = null;
           this._pinnedIdx = null;
-          this._lastSig = "";
-          this._render();
+          this._update(true);
         }
       } else if (action === "range") {
         const nextRange = btn.dataset.range;
@@ -2857,8 +2903,7 @@ class AlperiaSupplyCard extends HTMLElement {
           this._chartRange = nextRange;
           this._hoverIdx = null;
           this._pinnedIdx = null;
-          this._lastSig = "";
-          this._render();
+          this._update(true);
         }
       } else if (action === "year-prev" || action === "year-next") {
         const { years, activeYear } = this._getStageDataset(this._chartMode);
@@ -2868,14 +2913,12 @@ class AlperiaSupplyCard extends HTMLElement {
           this._selectedYear = years[nextIdx];
           this._hoverIdx = null;
           this._pinnedIdx = null;
-          this._lastSig = "";
-          this._render();
+          this._update(true);
         }
       } else if (action === "unpin-bar") {
         this._pinnedIdx = null;
         this._hoverIdx = null;
-        this._lastSig = "";
-        this._render();
+        this._update(true);
       } else if (action === "sheet") {
         const sheetId = btn.dataset.sheet;
         if (sheetId) this._openSheet(sheetId);
@@ -2887,8 +2930,7 @@ class AlperiaSupplyCard extends HTMLElement {
       } else if (action === "dismiss-expiry") {
         const { supplyKey, expDateIso } = this._getExpiryDismissContext();
         this._dismissExpiryAlert(supplyKey, expDateIso);
-        this._lastSig = "";
-        this._render();
+        this._update(true);
       } else if (action === "setup") {
         navigateTo(btn.dataset.url || URL_SETUP);
       }
@@ -2911,7 +2953,7 @@ class AlperiaSupplyCard extends HTMLElement {
     this.style.setProperty("--card-accent", rgbCss(palette.base));
 
     const hasAnyEntity = Object.keys(this._entityMap).length > 0;
-    if (!hasAnyEntity) {
+    if (!hasAnyEntity && !this._restoredCount) {
       const isAdmin = hass?.user?.is_admin !== false;
       const hasIntegration = Object.values(hass?.entities || {}).some(
         (e) => e?.platform === INTEGRATION_DOMAIN
@@ -2932,6 +2974,12 @@ class AlperiaSupplyCard extends HTMLElement {
       return;
     }
 
+    const dataState = this._dataState();
+    if (dataState !== "ok") {
+      this._renderUnavailable(root, t, dataState);
+      return;
+    }
+
     const offerState = this._getState("offer_name");
     const statusState = this._getState("supply_status");
     const offerName = isUsableState(offerState) ? offerState.state : "";
@@ -2943,13 +2991,9 @@ class AlperiaSupplyCard extends HTMLElement {
     const title = this._config.title || cleanDeviceName || t.card_name;
     const iconName = this._config.icon || "mdi:transmission-tower";
 
-    const allUnavailable = Object.values(this._entityMap).every(
-      (item) => item?.stateObj && item.stateObj.state === "unavailable"
-    );
     const normStatus = (statusState?.state || "active").toLowerCase();
-    const abnormalStatus = allUnavailable
-      ? t.unavailable
-      : normStatus !== "active"
+    const abnormalStatus =
+      normStatus !== "active"
         ? t[`status_${normStatus}`] || (statusState ? hass.formatEntityState?.(statusState) : "")
         : "";
 
@@ -2957,7 +3001,7 @@ class AlperiaSupplyCard extends HTMLElement {
     const hasUnpaid = this._getState("unpaid_invoices")?.state === "on";
     const expiringSoon = this._getState("offer_expiring_soon")?.state === "on";
 
-    const tileColor = allUnavailable || normStatus === "ceased" || normStatus === "canceled"
+    const tileColor = normStatus === "ceased" || normStatus === "canceled"
       ? "var(--state-inactive-color, #9e9e9e)"
       : hasOverdue
         ? "var(--error-color, #db4437)"
@@ -2990,14 +3034,7 @@ class AlperiaSupplyCard extends HTMLElement {
 
     // 2. Actionable Alerts (only when needed)
     const alerts = [];
-    if (allUnavailable) {
-      alerts.push({
-        type: "warning",
-        icon: "mdi:wifi-off",
-        title: t.offline_title,
-        text: t.offline_text,
-      });
-    } else if (hasOverdue) {
+    if (hasOverdue) {
       const bal = fmtMoney(hass, numState(this._getState("unpaid_balance")));
       const due = fmtDate(hass, this._getState("last_invoice_due_date")?.state);
       alerts.push({
@@ -3023,7 +3060,7 @@ class AlperiaSupplyCard extends HTMLElement {
     const { supplyKey: expiryDismissKey, expDateIso } = this._getExpiryDismissContext();
     const expiryIgnored =
       Boolean(this._config.hide_expiry_alert) || this._isExpiryDismissed(expiryDismissKey, expDateIso);
-    const showExpiringAlert = !allUnavailable && expiringSoon && !expiryIgnored;
+    const showExpiringAlert = expiringSoon && !expiryIgnored;
     if (showExpiringAlert) {
       const expDate = fmtDate(hass, this._getState("offer_expiry_date")?.state);
       const days = this._getAttr("offer_name", "days_to_offer_expiry", null);
@@ -3205,6 +3242,57 @@ class AlperiaSupplyCard extends HTMLElement {
     if (this._activeSheet) {
       this._renderSheet();
     }
+  }
+
+  // Alperia data unavailable: the header and one alert, nothing that would show
+  // empty or stale values as if they were real
+  _renderUnavailable(root, t, state) {
+    const hass = this._hass;
+    if (this._activeSheet) this._closeSheet();
+    const isAdmin = hass?.user?.is_admin !== false;
+    const offline = state === "offline";
+
+    // The POD attribute is gone too: drop a trailing "(IT...)" from the device name
+    const cleanDeviceName = (this._deviceName || "").replace(/\s*\(IT[0-9A-Z]+\)$/, "");
+    const title = this._config.title || cleanDeviceName || t.card_name;
+    const customSubtitle =
+      this._config.subtitle !== undefined ? String(this._config.subtitle).trim() : "";
+    const subtitle = [customSubtitle, offline ? t.unavailable : t.waiting_short].filter(Boolean).join(" · ");
+    const iconName = this._config.icon || "mdi:transmission-tower";
+    const infoEid = this._entityMap.offer_name?.entityId || this._anyEntityId;
+    const tileInner = `
+      <div class="tile-icon">
+        <ha-icon icon="${escapeHtml(iconName)}" aria-hidden="true"></ha-icon>
+      </div>
+      <div class="tile-info">
+        <span class="primary">${escapeHtml(title)}</span>
+        <span class="secondary">${escapeHtml(subtitle)}</span>
+      </div>
+    `;
+
+    root.innerHTML = `
+      <div class="tile" style="--tile-color:var(--state-unavailable-color, var(--disabled-text-color, #bdbdbd))">
+        ${
+          infoEid
+            ? `<button type="button" class="tile-main" data-action="more-info" data-key="${escapeHtml(infoEid)}">${tileInner}</button>`
+            : `<div class="tile-main">${tileInner}</div>`
+        }
+      </div>
+      <div class="alerts">
+        <div class="alert ${offline ? "warning" : ""}" role="status">
+          <ha-icon icon="${offline ? "mdi:cloud-off-outline" : "mdi:timer-sand"}" aria-hidden="true"></ha-icon>
+          <div class="alert-text">
+            <div class="alert-title">${escapeHtml(offline ? t.offline_title : t.waiting_title)}</div>
+            <div>${escapeHtml(offline ? t.offline_text : t.waiting_text)}</div>
+          </div>
+          ${
+            offline && isAdmin
+              ? `<button type="button" class="text-button" data-action="setup" data-url="${URL_INTEGRATION}">${escapeHtml(t.open_integration)}</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
   }
 
   _getStageDataset(mode) {
@@ -3761,7 +3849,7 @@ class AlperiaSupplyCard extends HTMLElement {
                 const pVal = usePct ? c.val : Math.round((c.val / totalShare) * 100);
                 return `
                   <div class="mt-tile">
-                    ${ringGaugeHtml(pVal, 44, 4, "", `<span style="font-size:11px;font-weight:500;color:var(--primary-text-color)">${pVal}%</span>`, `${c.label} ${pVal}%`, c.color)}
+                    ${ringGaugeHtml(pVal, 44, 4, "", `<span style="font-size:12px;font-weight:500;color:var(--primary-text-color)">${pVal}%</span>`, `${c.label} ${pVal}%`, c.color)}
                     <div class="mt-tile-text">
                       <span class="mt-name">${escapeHtml(c.label)}</span>
                       <span class="mt-val">${escapeHtml(usePct ? `${c.val}%` : fmtMoney(hass, c.raw))}</span>
@@ -3959,7 +4047,7 @@ class AlperiaSupplyCard extends HTMLElement {
               const p = Math.round((vals[i] / bandSum) * 100);
               return `
                 <button type="button" class="mt-tile" data-action="more-info" data-key="${keys[i]}">
-                  ${ringGaugeHtml(p, 44, 4, "", `<span style="font-size:11px;font-weight:500;color:var(--primary-text-color)">${p}%</span>`, `${b.toUpperCase()} ${p}%`, rgbCss(palette[b]))}
+                  ${ringGaugeHtml(p, 44, 4, "", `<span style="font-size:12px;font-weight:500;color:var(--primary-text-color)">${p}%</span>`, `${b.toUpperCase()} ${p}%`, rgbCss(palette[b]))}
                   <div class="mt-tile-text">
                     <span class="mt-name">${b.toUpperCase()}</span>
                     <span class="mt-val">${escapeHtml(fmtNum(hass, vals[i], 1))} kWh</span>
@@ -4347,8 +4435,7 @@ class AlperiaSupplyCard extends HTMLElement {
       if (idx === null) return;
       this._pinnedIdx = idx === this._pinnedIdx ? null : idx;
       this._hoverIdx = this._pinnedIdx;
-      this._lastSig = "";
-      this._render();
+      this._update(true);
     });
 
     if (this._hoverIdx !== null && this._hoverIdx < n) {
