@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/header.svg" alt="Alperia Home Assistant" width="600">
+  <img src="docs/images/header.svg" alt="Alperia Home Assistant" width="460">
 </p>
 
 <p align="center">
