@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1
+
+- Added bundled Home Assistant brand icons (`icon.png` and `icon@2x.png`),
+  unit tests for brand assets, and enabled full HACS brand validation in CI.
+- Refined both Lovelace cards (`custom:alperia-supply-card` and
+  `custom:alperia-bill-estimate-card`) with visual polish, improved
+  offline/waiting states, proper number-format locale mapping, and accented
+  Italian labels.
+- Added README brand icon, header banner, and light/dark Lovelace card
+  showcase wall.
+
 ## 0.1.0
 
 First version.

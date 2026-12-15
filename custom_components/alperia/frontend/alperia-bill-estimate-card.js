@@ -9,7 +9,7 @@
  * Energy Dashboard CIE LAB shades, native <ha-form> editor, native <dialog>).
  */
 (() => {
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const CARD_TAG = "alperia-bill-estimate-card";
 const EDITOR_TAG = "alperia-bill-estimate-card-editor";
 const INTEGRATION_DOMAIN = "alperia";
