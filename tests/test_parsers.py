@@ -346,6 +346,227 @@ class TestAlperiaParsers(unittest.TestCase):
         self.assertAlmostEqual(hist[2]["f1_kwh"], 21.0)
         self.assertAlmostEqual(hist[2]["pmax_kw"], 4.0)
 
+    def test_parse_bimonthly_indexed_xlsx_deduplicates_kwh_and_normalizes_fixed(self) -> None:
+        """Verify indexed PUN+spread and bimonthly lines do not double-count kWh or fixed costs."""
+        # Serial dates: 46266=2026-09-01, 46295=2026-09-30, 46296=2026-10-01, 46326=2026-10-31
+        # Plus an unrelated past adjustment period (46082=2026-03-01 .. 46112=2026-03-31)
+        detail_items = [
+            # Month 1 (Sep): F1 (40 kWh) + F23 (60 kWh) with PUN (0.10) + spread (0.02) = 0.12
+            ("46266", "46295", "ENERGIAFIX_QE", "Prezzo PUN - F1", "kWh", "40", "0.10", "4.00"),
+            ("46266", "46295", "ENERGIAVAR_QE", "Spread - F1", "kWh", "40", "0.02", "0.80"),
+            ("46266", "46295", "ENERGIAFIX_QE", "Prezzo PUN - F2", "kWh", "60", "0.09", "5.40"),
+            ("46266", "46295", "ENERGIAVAR_QE", "Spread - F2", "kWh", "60", "0.02", "1.20"),
+            ("46266", "46295", "PERDITEFIX_QE", "Perdite di rete PUN - F1", "kWh", "4", "0.10", "0.40"),
+            ("46266", "46295", "PERDITEVAR_QE", "Perdite di rete Spread - F1", "kWh", "4", "0.02", "0.08"),
+            ("46266", "46295", "PERDITEFIX_QE", "Perdite di rete PUN - F2", "kWh", "6", "0.09", "0.54"),
+            ("46266", "46295", "PERDITEVAR_QE", "Perdite di rete Spread - F2", "kWh", "6", "0.02", "0.12"),
+            ("46266", "46295", "CVS_EE_QF", "Oneri CVS", "PdP", "1", "10.00", "10.00"),
+            ("46266", "46295", "OPZTAR_QP", "T2 DIS- Potenza", "kW", "3", "2.00", "6.00"),
+            ("46266", "46295", "ASOS_QE", "ASOS - Variabile", "kWh", "100", "0.03", "3.00"),
+            # Month 2 (Oct): F1 (50 kWh) + F2 (50 kWh) with PUN (0.11) + spread (0.02) = 0.13
+            ("46296", "46326", "ENERGIAFIX_QE", "Prezzo PUN - F1", "kWh", "50", "0.11", "5.50"),
+            ("46296", "46326", "ENERGIAVAR_QE", "Spread - F1", "kWh", "50", "0.02", "1.00"),
+            ("46296", "46326", "ENERGIAFIX_QE", "Prezzo PUN - F2", "kWh", "50", "0.10", "5.00"),
+            ("46296", "46326", "ENERGIAVAR_QE", "Spread - F2", "kWh", "50", "0.02", "1.00"),
+            ("46296", "46326", "PERDITEFIX_QE", "Perdite di rete PUN - F1", "kWh", "5", "0.11", "0.55"),
+            ("46296", "46326", "PERDITEVAR_QE", "Perdite di rete Spread - F1", "kWh", "5", "0.02", "0.10"),
+            ("46296", "46326", "PERDITEFIX_QE", "Perdite di rete PUN - F2", "kWh", "5", "0.10", "0.50"),
+            ("46296", "46326", "PERDITEVAR_QE", "Perdite di rete Spread - F2", "kWh", "5", "0.02", "0.10"),
+            ("46296", "46326", "CVS_EE_QF", "Oneri CVS", "PdP", "1", "10.00", "10.00"),
+            ("46296", "46326", "OPZTAR_QP", "T2 DIS- Potenza", "kW", "3", "2.00", "6.00"),
+            ("46296", "46326", "ASOS_QE", "ASOS - Variabile", "kWh", "100", "0.03", "3.00"),
+            # Past non-fixed adjustment line (must not turn 2-month bill into 3 months)
+            ("46082", "46112", "DISP_QE", "Ricalcolo dispacciamento", "kWh", "0", "0.01", "0.21"),
+        ]
+        shared: list[str] = [
+            "Data emissione",
+            "Numero fattura",
+            "Totale fattura",
+            "Importo IVA",
+            "Imponibile",
+            "Totale dovuto",
+            "Data scadenza",
+            "Tipo documento",
+            "Codice cliente",
+            "AEL2600000099",
+            "TD01",
+            "100001",
+            "Codice gruppo",
+            "Punto di fornitura",
+            "Data inizio",
+            "Data fine",
+            "Codice voce fattura",
+            "Descrizione voce",
+            "Unità di misura",
+            "Quantità",
+            "Prezzo unitario",
+            "Unità di misura totale",
+            "Totale",
+            "IT001E00000099",
+        ]
+        for _s, _e, code, desc, unit, *_rest in detail_items:
+            for val in (code, desc, unit):
+                if val not in shared:
+                    shared.append(val)
+        idx = {s: i for i, s in enumerate(shared)}
+        ss_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            + "".join(f"<si><t>{s}</t></si>" for s in shared)
+            + "</sst>"
+        )
+
+        def _s_cell(ref: str, text: str) -> str:
+            return f'<c r="{ref}" t="s"><v>{idx[text]}</v></c>'
+
+        def _n_cell(ref: str, num: str) -> str:
+            return f'<c r="{ref}"><v>{num}</v></c>'
+
+        sheet1 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            '<row r="1">'
+            + _s_cell("A1", "Data emissione")
+            + _s_cell("B1", "Numero fattura")
+            + _s_cell("C1", "Totale fattura")
+            + _s_cell("D1", "Importo IVA")
+            + _s_cell("E1", "Imponibile")
+            + _s_cell("F1", "Totale dovuto")
+            + _s_cell("G1", "Data scadenza")
+            + "</row>"
+            '<row r="2">'
+            + _n_cell("A2", "46346")
+            + _s_cell("B2", "AEL2600000099")
+            + _n_cell("C2", "70.40")
+            + _n_cell("D2", "6.40")
+            + _n_cell("E2", "64.00")
+            + _n_cell("F2", "70.40")
+            + _n_cell("G2", "46376")
+            + "</row></sheetData></worksheet>"
+        )
+        rows_xml = [
+            '<row r="1">'
+            + _s_cell("A1", "Data emissione")
+            + _s_cell("B1", "Numero fattura")
+            + _s_cell("D1", "Punto di fornitura")
+            + _s_cell("E1", "Data inizio")
+            + _s_cell("F1", "Data fine")
+            + _s_cell("G1", "Codice voce fattura")
+            + _s_cell("H1", "Descrizione voce")
+            + _s_cell("I1", "Unità di misura")
+            + _s_cell("J1", "Quantità")
+            + _s_cell("K1", "Prezzo unitario")
+            + _s_cell("M1", "Totale")
+            + "</row>"
+        ]
+        for r_i, (s_dt, e_dt, code, desc, unit, qty, price, tot) in enumerate(detail_items, start=2):
+            rows_xml.append(
+                f'<row r="{r_i}">'
+                + _n_cell(f"A{r_i}", "46346")
+                + _s_cell(f"B{r_i}", "AEL2600000099")
+                + _s_cell(f"D{r_i}", "IT001E00000099")
+                + _n_cell(f"E{r_i}", s_dt)
+                + _n_cell(f"F{r_i}", e_dt)
+                + _s_cell(f"G{r_i}", code)
+                + _s_cell(f"H{r_i}", desc)
+                + _s_cell(f"I{r_i}", unit)
+                + _n_cell(f"J{r_i}", qty)
+                + _n_cell(f"K{r_i}", price)
+                + _n_cell(f"M{r_i}", tot)
+                + "</row>"
+            )
+        sheet2 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            + "".join(rows_xml)
+            + "</sheetData></worksheet>"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/sharedStrings.xml", ss_xml)
+            zf.writestr("xl/worksheets/sheet1.xml", sheet1)
+            zf.writestr("xl/worksheets/sheet2.xml", sheet2)
+
+        res = parsers.parse_invoice_detail_xlsx(buf.getvalue())
+        self.assertEqual(res["months_billed"], 2)
+        # 100 kWh (Sep) + 100 kWh (Oct) = 200 kWh (NOT 400 kWh)
+        self.assertAlmostEqual(res["billed_kwh"], 200.0)
+        # Losses: 4+6 (Sep) + 5+5 (Oct) = 20 kWh (NOT 40 kWh, and NOT collapsed across bands)
+        self.assertAlmostEqual(res["network_losses_kwh"], 20.0)
+        # Energy cost = 4.80 + 6.60 + 6.50 + 6.00 = 23.90 / 200 = 0.1195 EUR/kWh
+        self.assertAlmostEqual(res["energy_unit_price"], 0.1195, places=6)
+        # F1: (4.80 + 6.50) / 90 = 0.125556, F2: (6.60 + 6.00) / 110 = 0.114545
+        self.assertAlmostEqual(res["energy_unit_prices_by_band"]["F1"], 0.125556, places=6)
+        self.assertAlmostEqual(res["energy_unit_prices_by_band"]["F2"], 0.114545, places=6)
+        # Fixed charges = (20.00 + 12.00) / 2 months = 16.00 EUR/month
+        self.assertAlmostEqual(res["fixed_monthly_cost"], 16.0)
+        # All-in: (64.00 + 6.40) / 200 = 0.352
+        self.assertAlmostEqual(res["effective_unit_cost_all_in"], 0.352, places=4)
+
+    def test_parse_bimonthly_pdf_consumption_detail_sums_both_months(self) -> None:
+        """Verify bimonthly PDF consumption table sums both month blocks without mixing bands."""
+        def _stream(text: str) -> bytes:
+            comp = zlib.compress(text.encode("latin-1"))
+            return b"stream\n" + comp + b"\nendstream\n"
+
+        page = (
+            "BT "
+            "1 0 0 1 37.4 727.6 Tm (Dettaglio consumi) Tj "
+            "1 0 0 1 109.9 710.1 Tm (Tipo) Tj "
+            "1 0 0 1 176.8 710.1 Tm (kWh) Tj "
+            "1 0 0 1 217.9 718.6 Tm (Peak) Tj "
+            "1 0 0 1 251.6 718.6 Tm (OffPeak) Tj "
+            "1 0 0 1 396.1 710.1 Tm (kW) Tj "
+            # Month 1 (Sep 2026)
+            "1 0 0 1 40.0 701.9 Tm (01/09/2026) Tj "
+            "1 0 0 1 75.0 701.9 Tm (30/09/2026) Tj "
+            "1 0 0 1 114.3 701.9 Tm (R) Tj "
+            "1 0 0 1 132.6 701.9 Tm (F1) Tj "
+            "1 0 0 1 176.5 701.9 Tm (15.00) Tj "
+            "1 0 0 1 219.0 701.9 Tm (15.00) Tj "
+            "1 0 0 1 257.7 701.9 Tm (85.00) Tj "
+            "1 0 0 1 391.9 701.9 Tm (2.40) Tj "
+            "1 0 0 1 132.6 693.9 Tm (F2) Tj "
+            "1 0 0 1 176.5 693.9 Tm (35.00) Tj "
+            "1 0 0 1 391.9 693.9 Tm (2.40) Tj "
+            "1 0 0 1 132.6 685.9 Tm (F3) Tj "
+            "1 0 0 1 176.5 685.9 Tm (50.00) Tj "
+            "1 0 0 1 391.9 685.9 Tm (2.40) Tj "
+            # Month 2 (Oct 2026) - sits below the old 55pt cutoff!
+            "1 0 0 1 40.0 668.0 Tm (01/10/2026) Tj "
+            "1 0 0 1 75.0 668.0 Tm (31/10/2026) Tj "
+            "1 0 0 1 114.3 668.0 Tm (R) Tj "
+            "1 0 0 1 132.6 668.0 Tm (F1) Tj "
+            "1 0 0 1 176.5 668.0 Tm (25.00) Tj "
+            "1 0 0 1 219.0 668.0 Tm (25.00) Tj "
+            "1 0 0 1 257.7 668.0 Tm (95.00) Tj "
+            "1 0 0 1 391.9 668.0 Tm (3.60) Tj "
+            "1 0 0 1 132.6 660.0 Tm (F2) Tj "
+            "1 0 0 1 176.5 660.0 Tm (40.00) Tj "
+            "1 0 0 1 391.9 660.0 Tm (3.60) Tj "
+            "1 0 0 1 132.6 652.0 Tm (F3) Tj "
+            "1 0 0 1 176.5 652.0 Tm (55.00) Tj "
+            "1 0 0 1 391.9 652.0 Tm (3.60) Tj "
+            # Legend footer
+            "1 0 0 1 37.4 636.0 Tm (Tipologia consumi: R=Rilevato) Tj "
+            "ET"
+        )
+        raw_pdf = b"%PDF-1.4\n" + _stream(page) + b"%%EOF\n"
+        res = parsers.parse_invoice_pdf(raw_pdf)
+        cd = res["consumption_detail"]
+        self.assertAlmostEqual(cd["consumption_f1_kwh"], 40.0)
+        self.assertAlmostEqual(cd["consumption_f2_kwh"], 75.0)
+        self.assertAlmostEqual(cd["consumption_f3_kwh"], 105.0)
+        self.assertAlmostEqual(cd["consumption_peak_kwh"], 40.0)
+        self.assertAlmostEqual(cd["consumption_offpeak_kwh"], 180.0)
+        self.assertAlmostEqual(cd["max_power_drawn_kw"], 3.6)
+        self.assertEqual(len(cd["periods"]), 2)
+        self.assertEqual(cd["periods"][0]["period_start"], "2026-09-01")
+        self.assertAlmostEqual(cd["periods"][0]["f1_kwh"], 15.0)
+        self.assertEqual(cd["periods"][1]["period_start"], "2026-10-01")
+        self.assertAlmostEqual(cd["periods"][1]["f3_kwh"], 55.0)
+        self.assertAlmostEqual(cd["periods"][1]["max_power_kw"], 3.6)
+
 
 if __name__ == "__main__":
     unittest.main()

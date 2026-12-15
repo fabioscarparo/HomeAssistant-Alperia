@@ -97,6 +97,31 @@ def _excel_serial_to_iso_date(value: Any) -> str | None:
         return None
 
 
+def _months_covered(periods: set[tuple[str, str]]) -> int:
+    """Count months covered by (start, end) ISO date pairs."""
+    intervals: list[tuple[date, date]] = []
+    for start_iso, end_iso in periods:
+        try:
+            start = date.fromisoformat(start_iso[:10])
+            end = date.fromisoformat(end_iso[:10])
+        except ValueError:
+            continue
+        if end >= start:
+            intervals.append((start, end))
+    if not intervals:
+        return 0
+    intervals.sort()
+    merged: list[tuple[date, date]] = [intervals[0]]
+    for start, end in intervals[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + timedelta(days=1):
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    total_days = sum((end - start).days + 1 for start, end in merged)
+    return max(1, round(total_days / 30.4375))
+
+
 def _col_index_from_ref(cell_ref: str) -> int:
     """Convert an Excel cell reference like 'AB12' to a 0-based column index."""
     col_str = "".join(ch for ch in cell_ref if ch.isalpha()).upper()
@@ -275,11 +300,17 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                 fixed_cost = 0.0
                 power_cost = 0.0
                 variable_cost = 0.0
-                energy_weighted_sum = 0.0
-                energy_qty_sum = 0.0
-                energy_by_band: dict[str, float] = {}
-                losses_kwh = 0.0
-                fallback_kwh: float | None = None
+                # Energy and loss lines can appear in multiple components per period
+                # (e.g. indexed PUN price + spread), each repeating the same kWh:
+                # count kWh once per (period, band) and sum costs across components.
+                energy_kwh_by_key: dict[tuple[str, str, str], float] = {}
+                energy_cost_by_band: dict[str, float] = {}
+                energy_kwh_by_band: dict[str, float] = {}
+                energy_cost_sum = 0.0
+                losses_by_key: dict[tuple[str, str, str], float] = {}
+                fallback_by_period: dict[tuple[str, str], float] = {}
+                fixed_periods_seen: set[tuple[str, str]] = set()
+                periods_seen: set[tuple[str, str]] = set()
                 line_items: list[dict[str, Any]] = []
 
                 for row in detail_rows[1:]:
@@ -302,11 +333,18 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                     unit_l = unit.lower()
                     code_u = code.upper()
                     desc_l = description.lower()
+                    period_key = (start_dt or "", end_dt or "")
+                    if start_dt and end_dt:
+                        periods_seen.add(period_key)
 
                     if unit_l == "pdp":
+                        if start_dt and end_dt:
+                            fixed_periods_seen.add(period_key)
                         if total is not None:
                             fixed_cost += total
                     elif unit_l == "kw":
+                        if start_dt and end_dt:
+                            fixed_periods_seen.add(period_key)
                         if total is not None:
                             power_cost += total
                     elif unit_l == "kwh":
@@ -314,17 +352,41 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                             variable_cost += total
                         is_loss = code_u.startswith("PERDITE") or "perdite di rete" in desc_l
                         if is_loss:
-                            if code_u.startswith("PERDITE") and qty is not None:
-                                losses_kwh += qty
+                            if code_u.startswith("PERDITE") and qty is not None and qty > 0:
+                                band_match = re.search(
+                                    r"\b(F[0-3])\b", f"{code_u} {description.upper()}"
+                                )
+                                band = band_match.group(1) if band_match else "F0"
+                                lkey = (period_key[0], period_key[1], band)
+                                losses_by_key[lkey] = max(losses_by_key.get(lkey, 0.0), qty)
                         else:
-                            if code_u.startswith("ENERGIA") and qty is not None and unit_price is not None:
-                                energy_qty_sum += qty
-                                energy_weighted_sum += qty * unit_price
-                                band_match = re.search(r"\b(F[0-3])\b", f"{code_u} {description.upper()}")
-                                if band_match:
-                                    energy_by_band[band_match.group(1)] = round(unit_price, 6)
-                            elif code_u in ("ASOS_QE", "OPZTAR_QE", "ERAREE_QE") and qty is not None:
-                                fallback_kwh = max(fallback_kwh or 0.0, qty)
+                            if (
+                                code_u.startswith("ENERGIA")
+                                and qty is not None
+                                and qty > 0
+                                and (unit_price is not None or total is not None)
+                            ):
+                                band_match = re.search(
+                                    r"\b(F[0-3])\b", f"{code_u} {description.upper()}"
+                                )
+                                band = band_match.group(1) if band_match else "F0"
+                                line_cost = (
+                                    total if total is not None else qty * float(unit_price or 0.0)
+                                )
+                                key = (period_key[0], period_key[1], band)
+                                energy_kwh_by_key[key] = max(energy_kwh_by_key.get(key, 0.0), qty)
+                                energy_cost_sum += line_cost
+                                energy_cost_by_band[band] = (
+                                    energy_cost_by_band.get(band, 0.0) + line_cost
+                                )
+                            elif (
+                                code_u in ("ASOS_QE", "OPZTAR_QE", "ERAREE_QE")
+                                and qty is not None
+                                and qty > 0
+                            ):
+                                fallback_by_period[period_key] = max(
+                                    fallback_by_period.get(period_key, 0.0), qty
+                                )
 
                     line_items.append(
                         {
@@ -354,15 +416,29 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                     "other_non_taxable": result["other_charges_cost"],
                 }
 
+                for (_s, _e, band), kwh in energy_kwh_by_key.items():
+                    energy_kwh_by_band[band] = energy_kwh_by_band.get(band, 0.0) + kwh
+                energy_qty_sum = sum(energy_kwh_by_key.values())
+                fallback_kwh = sum(fallback_by_period.values()) if fallback_by_period else None
                 billed_kwh = energy_qty_sum if energy_qty_sum > 0 else fallback_kwh
                 if billed_kwh is not None and billed_kwh > 0:
                     result["billed_kwh"] = round(billed_kwh, 2)
+                losses_kwh = sum(losses_by_key.values())
                 if losses_kwh > 0:
                     result["network_losses_kwh"] = round(losses_kwh, 2)
                 if energy_qty_sum > 0:
-                    result["energy_unit_price"] = round(energy_weighted_sum / energy_qty_sum, 6)
-                result["energy_unit_prices_by_band"] = energy_by_band
-                result["fixed_monthly_cost"] = round(fixed_cost + power_cost, 2)
+                    result["energy_unit_price"] = round(energy_cost_sum / energy_qty_sum, 6)
+                result["energy_unit_prices_by_band"] = {
+                    band: round(energy_cost_by_band[band] / kwh, 6)
+                    for band, kwh in energy_kwh_by_band.items()
+                    if kwh > 0
+                }
+                # Derive months from fixed/power lines first (ignoring past adjustment
+                # lines) so fixed_monthly_cost is normalized per month regardless of
+                # billing frequency.
+                months = _months_covered(fixed_periods_seen or periods_seen) or 1
+                result["months_billed"] = months
+                result["fixed_monthly_cost"] = round((fixed_cost + power_cost) / months, 2)
                 result["variable_consumption_cost"] = round(variable_cost, 2)
 
                 taxable = result["header"].get("taxable_amount")
@@ -587,11 +663,22 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
     if not col_x:
         return out
 
-    # Data rows sit roughly 18..50pt below 'Dettaglio consumi'
+    # The table holds one block of F1/F2/F3 (or F0) rows per month of the bill:
+    # a bimonthly bill has two blocks. Read every block down to the legend
+    # ('Tipologia consumi ...') or the next table, and sum them so the bands
+    # match the billed consumption of the entire period.
+    end_y = header_y - 220.0
+    for _x, y, txt in items:
+        tl = txt.strip().lower()
+        if y < header_y - 18.0 and (
+            tl.startswith("tipologia consumi")
+            or tl in ("dettaglio letture", "matricola contatore")
+        ):
+            end_y = max(end_y, y + 2.0)
     row_band_items = [
         (x, y, txt)
         for x, y, txt in items
-        if (header_y - 55.0 <= y <= header_y - 18.0)
+        if (end_y <= y <= header_y - 18.0)
     ]
     # Group into rows by Y
     rows_by_y: dict[float, list[tuple[float, str]]] = {}
@@ -600,10 +687,22 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
         rows_by_y.setdefault(my, []).append((x, txt))
 
     bands: dict[str, float] = {}
+    peak_total: float | None = None
+    offpeak_total: float | None = None
     max_kw_values: list[float] = []
+    periods: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
 
     for y in sorted(rows_by_y.keys(), reverse=True):
         row = sorted(rows_by_y[y], key=lambda it: it[0])
+        # A row starting with two dates opens a new month block
+        dates = [t.strip() for _x, t in row if re.fullmatch(r"\d{2}/\d{2}/\d{4}", t.strip())]
+        if len(dates) >= 2:
+            current = {
+                "period_start": _parse_it_date(dates[0]),
+                "period_end": _parse_it_date(dates[1]),
+            }
+            periods.append(current)
         # Identify band label (F1, F2, F3, F0)
         band_label: str | None = None
         for x, txt in row:
@@ -621,13 +720,18 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
             if val is None:
                 continue
             if "kwh" in col_x and abs(x - col_x["kwh"]) <= 20:
-                bands[band_label] = val
+                bands[band_label] = round(bands.get(band_label, 0.0) + val, 2)
+                if current is not None:
+                    bkey = f"{band_label.lower()}_kwh"
+                    current[bkey] = round(current.get(bkey, 0.0) + val, 2)
             elif "peak" in col_x and abs(x - col_x["peak"]) <= 20:
-                out["consumption_peak_kwh"] = val
+                peak_total = round((peak_total or 0.0) + val, 2)
             elif "offpeak" in col_x and abs(x - col_x["offpeak"]) <= 22:
-                out["consumption_offpeak_kwh"] = val
+                offpeak_total = round((offpeak_total or 0.0) + val, 2)
             elif "kw" in col_x and abs(x - col_x["kw"]) <= 20:
                 max_kw_values.append(val)
+                if current is not None:
+                    current["max_power_kw"] = max(current.get("max_power_kw", 0.0), val)
 
     if "F1" in bands:
         out["consumption_f1_kwh"] = bands["F1"]
@@ -637,8 +741,14 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
         out["consumption_f3_kwh"] = bands["F3"]
     if "F0" in bands:
         out["consumption_f0_kwh"] = bands["F0"]
+    if peak_total is not None:
+        out["consumption_peak_kwh"] = peak_total
+    if offpeak_total is not None:
+        out["consumption_offpeak_kwh"] = offpeak_total
     if max_kw_values:
         out["max_power_drawn_kw"] = max(max_kw_values)
+    if periods:
+        out["periods"] = sorted(periods, key=lambda p: p.get("period_start") or "")
 
     return out
 

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.2
+
+Fixes reported in [#1](https://github.com/fabioscarparo/HomeAssistant-Alperia/issues/1) (thanks to `@cash83`):
+
+- **POD/PDR fallback for re-coded supplies**: when Alperia migrates a contract to a
+  new `supplyCode` while invoices still reference the legacy code, invoices now
+  match by POD/PDR (preferring the active supply when multiple supplies share a
+  POD, and never reassigning invoices whose `supplyCode` belongs to a known supply).
+- **Per-supply `invoice_count`**: count matched invoices per supply instead of
+  using the customer-wide `totalCount`.
+- **Bimonthly PDF `Dettaglio consumi` parsing**: scan all monthly blocks down to
+  the table footer, sum F1/F2/F3/F0 and Peak/OffPeak values across months, keep the
+  overall max kW, and expose per-month `periods`.
+- **Indexed tariff (PUN + spread) deduplication**: count `ENERGIA*` and `PERDITE*`
+  kWh once per `(period, band)` while summing costs across components in both
+  `parsers.py` and `alperia-bill-estimate-card.js`, preventing halved energy/grid
+  unit prices and doubled kWh/losses.
+- **Per-month normalization for bimonthly bills**: normalize `fixed_monthly_cost`
+  by `months_billed` and `average_monthly_bill` by total months covered rather than
+  invoice count, and align `alperia-bill-estimate-card.js` fallback calculations.
+- **Contract-switch protection**: when the latest bill predates the active supply's
+  `activationDate`, isolate its `offer_box` under `previous_offer_box`, flag
+  `from_previous_contract: true`, and avoid false `offer_expiring_soon` alerts.
+- **Document parser cache versioning**: bump `_PARSER_VERSION` so existing installs
+  automatically re-parse cached bills after parser updates while preserving old
+  data on transient errors and treating 404s as completed.
+
 ## 0.1.1
 
 - Added bundled Home Assistant brand icons (`icon.png` and `icon@2x.png`),

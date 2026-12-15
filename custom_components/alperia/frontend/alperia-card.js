@@ -24,7 +24,7 @@
 (() => {
 "use strict";
 
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const CARD_TAG = "alperia-supply-card";
 const EDITOR_TAG = "alperia-supply-card-editor";
 const INTEGRATION_DOMAIN = "alperia";

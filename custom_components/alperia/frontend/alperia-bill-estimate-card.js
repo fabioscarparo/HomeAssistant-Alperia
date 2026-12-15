@@ -9,7 +9,7 @@
  * Energy Dashboard CIE LAB shades, native <ha-form> editor, native <dialog>).
  */
 (() => {
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const CARD_TAG = "alperia-bill-estimate-card";
 const EDITOR_TAG = "alperia-bill-estimate-card-editor";
 const INTEGRATION_DOMAIN = "alperia";
@@ -695,7 +695,10 @@ function extractTariffModel(entityMap) {
 
   const periodStart = consAttrs.period_start || invAttrs.period_start || null;
   const periodEnd = consAttrs.period_end || invAttrs.period_end || null;
-  const sourceMonths = estimatePeriodMonths(periodStart, periodEnd, offerAttrs.billing_frequency);
+  const sourceMonths =
+    effAttrs.months_billed != null && Number(effAttrs.months_billed) >= 1
+      ? Number(effAttrs.months_billed)
+      : estimatePeriodMonths(periodStart, periodEnd, offerAttrs.billing_frequency);
   const refMonth = periodEnd ? Number(String(periodEnd).slice(5, 7)) || null : null;
 
   const powerKw =
@@ -728,6 +731,15 @@ function extractTariffModel(entityMap) {
     let exciseExemptFound = false;
     let exciseTotal = 0;
     let fallbackKwh = 0;
+    // A bill can list multiple energy/loss components per month (e.g. indexed
+    // PUN price + spread) with identical kWh, and bimonthly bills split each
+    // month separately: count kWh once per (period, band) and sum costs.
+    const energiaQtyByKey = {};
+    const perditeQtyByKey = {};
+    const fallbackByPeriod = {};
+    const bumpFallback = (pk, q) => {
+      if (q !== null && q > 0) fallbackByPeriod[pk] = Math.max(fallbackByPeriod[pk] || 0, q);
+    };
     let fixedSaleTot = 0;
     let fixedGridTot = 0;
     let powerWeighted = 0;
@@ -773,6 +785,7 @@ function extractTariffModel(entityMap) {
       const qty = item.quantity != null ? Number(item.quantity) : null;
       const up = item.unit_price != null ? Number(item.unit_price) : null;
       const tot = item.total != null ? Number(item.total) : null;
+      const periodKey = `${item.start_date || ""}|${item.end_date || ""}`;
 
       if (unit === "pdp") {
         const amt = tot !== null ? tot : qty !== null && up !== null ? qty * up : 0;
@@ -786,34 +799,44 @@ function extractTariffModel(entityMap) {
         const isEnergia = code.startsWith("ENERGIA") && !isLoss;
 
         if (isLoss) {
-          if (qty !== null && qty > 0) perditeQty += qty;
+          if (qty !== null && qty > 0) {
+            const bandMatch = `${code} ${String(item.description || "").toUpperCase()}`.match(/\bF[0-3]\b/);
+            const lk = `${periodKey}|${bandMatch ? bandMatch[0] : "F0"}`;
+            perditeQtyByKey[lk] = Math.max(perditeQtyByKey[lk] || 0, qty);
+          }
         } else if (isEnergia) {
           if (qty !== null && qty > 0) {
-            energiaQty += qty;
-            if (up !== null) energiaSum += qty * up;
+            const bandMatch = `${code} ${String(item.description || "").toUpperCase()}`.match(/\bF[0-3]\b/);
+            const ek = `${periodKey}|${bandMatch ? bandMatch[0] : "F0"}`;
+            energiaQtyByKey[ek] = Math.max(energiaQtyByKey[ek] || 0, qty);
+            if (tot !== null) energiaSum += tot;
+            else if (up !== null) energiaSum += qty * up;
           }
         } else if (cat === "excise") {
           if (tot !== null) exciseTotal += tot;
           if (up !== null && up > 0 && qty !== null && qty > 0) {
             exciseTaxedQty += qty;
             exciseTaxedSum += qty * up;
-            fallbackKwh = Math.max(fallbackKwh, qty);
           } else if (
             desc.includes("esent") ||
             code.includes("ESENT") ||
             (up !== null && up === 0 && qty !== null && qty > 0)
           ) {
             exciseExemptFound = true;
-            fallbackKwh = Math.max(fallbackKwh, qty || 0);
           }
         } else if (cat === "energy_sales") {
-          if (qty !== null && up !== null) dispatchWeighted += qty * up;
+          if (tot !== null) dispatchWeighted += tot;
+          else if (qty !== null && up !== null) dispatchWeighted += qty * up;
         } else if (cat === "network" || cat === "system_charges") {
-          if (qty !== null && up !== null) gridVarWeighted += qty * up;
-          if (qty !== null) fallbackKwh = Math.max(fallbackKwh, qty);
+          if (tot !== null) gridVarWeighted += tot;
+          else if (qty !== null && up !== null) gridVarWeighted += qty * up;
+          bumpFallback(periodKey, qty);
         }
       }
     }
+    energiaQty = Object.values(energiaQtyByKey).reduce((a, b) => a + b, 0);
+    perditeQty = Object.values(perditeQtyByKey).reduce((a, b) => a + b, 0);
+    fallbackKwh = Object.values(fallbackByPeriod).reduce((a, b) => a + b, 0);
 
     const baseKwh = energiaQty > 0 ? energiaQty : fallbackKwh > 0 ? fallbackKwh : billedKwhRef || 0;
     if (baseKwh > 0) {
@@ -877,7 +900,8 @@ function extractTariffModel(entityMap) {
       fixedSaleMonth = qFissa;
       fixedGridMonth = 0;
     } else if (numState(fixedState) !== null) {
-      const totalFixed = numState(fixedState) / sourceMonths;
+      // sensor.fixed_monthly_cost is already normalized per month.
+      const totalFixed = numState(fixedState);
       const pot = powerKw * qPotUnit;
       fixedSaleMonth = Math.max(0, totalFixed - pot);
     } else {

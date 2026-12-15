@@ -84,13 +84,15 @@ def _yearly_spend_attrs(sup: AlperiaSupplyData, _data: AlperiaCoordinatorData) -
 
 def _energy_price_attrs(sup: AlperiaSupplyData, _data: AlperiaCoordinatorData) -> dict[str, Any]:
     doc = sup.latest_doc or {}
-    offer_box = doc.get("offer_box") or {}
+    # The price comes from the latest bill: describe the offer that bill was under.
+    offer_box = doc.get("offer_box") or doc.get("previous_offer_box") or {}
     return {
         "unit_prices_by_band": doc.get("energy_unit_prices_by_band") or {},
         "quota_consumi_unit_price": doc.get("quota_consumi_unit_price"),
         "effective_kwh_cost": doc.get("effective_kwh_cost"),
         "offer_type": offer_box.get("offer_type"),
         "price_type": offer_box.get("price_type"),
+        "from_previous_contract": bool(doc.get("from_previous_contract")),
     }
 
 
@@ -103,6 +105,8 @@ def _effective_cost_attrs(sup: AlperiaSupplyData, _data: AlperiaCoordinatorData)
         "quota_fissa": doc.get("quota_fissa"),
         "quota_potenza": doc.get("quota_potenza"),
         "fixed_monthly_cost": doc.get("fixed_monthly_cost"),
+        "months_billed": doc.get("months_billed"),
+        "from_previous_contract": bool(doc.get("from_previous_contract")),
         "accise_iva_amount": doc.get("accise_iva_amount"),
         "taxable_amount": doc.get("taxable_amount"),
         "vat_amount": doc.get("vat_amount"),
@@ -129,6 +133,8 @@ def _consumption_attrs(sup: AlperiaSupplyData, _data: AlperiaCoordinatorData) ->
         "f3_kwh": doc.get("consumption_f3_kwh"),
         "peak_kwh": doc.get("consumption_peak_kwh"),
         "offpeak_kwh": doc.get("consumption_offpeak_kwh"),
+        "months_billed": doc.get("months_billed"),
+        "periods": doc.get("consumption_periods") or [],
         "monthly_history": doc.get("monthly_history") or [],
     }
 

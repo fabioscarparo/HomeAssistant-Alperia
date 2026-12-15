@@ -41,6 +41,17 @@ from .parsers import parse_invoice_detail_xlsx, parse_invoice_pdf
 _LOGGER = logging.getLogger(__name__)
 
 _MAX_CACHED_INVOICES = 24
+# Bump when parsers.py changes extracted fields so cached documents parsed by
+# an older version are downloaded and parsed again automatically.
+_PARSER_VERSION = 2
+
+
+def _months_in_period(start: date | None, end: date | None) -> int:
+    """Return months spanned by a billing period (1 monthly, 2 bimonthly, etc.)."""
+    if start is None or end is None or end < start:
+        return 1
+    days = (end - start).days + 1
+    return max(1, round(days / 30.4375))
 
 
 def _parse_iso_date(value: str | None) -> date | None:
@@ -80,13 +91,65 @@ def _invoice_status(inv: dict[str, Any]) -> str:
     return "unpaid"
 
 
-def _invoice_matches_supply(inv: dict[str, Any], supply_code: str, supply_type: str, total_same_type: int) -> bool:
+def _supply_pod(supply: dict[str, Any]) -> str:
+    """Return the POD (power) or PDR (gas) of a raw supply, or an empty string."""
+    power = supply.get("power") if isinstance(supply.get("power"), dict) else {}
+    gas = supply.get("gas") if isinstance(supply.get("gas"), dict) else {}
+    return str(power.get("pointOfDelivery") or gas.get("redeliveryPoint") or "").strip()
+
+
+def _build_pod_fallback_owners(supplies_raw: list[dict[str, Any]]) -> dict[str, str]:
+    """Map each uppercase POD/PDR to the preferred supplyCode for fallback matching.
+
+    When multiple supplies share the same POD/PDR (e.g. an old ceased supply and
+    a new active supply), prefer the active one and then the latest activation date
+    so unmatched historical invoices are not duplicated onto ceased supplies.
+    """
+    best: dict[str, tuple[int, str, str]] = {}
+    for sup in supplies_raw:
+        sup_code = str(sup.get("supplyCode") or "")
+        pod = _supply_pod(sup).upper()
+        if not sup_code or not pod:
+            continue
+        state = _normalize_supply_state(sup.get("supplyState"))
+        rank = 2 if state == "active" else (1 if state == "under_processing" else 0)
+        act = str(sup.get("activationDate") or sup.get("startDate") or "")[:10]
+        candidate = (rank, act, sup_code)
+        if pod not in best or candidate > best[pod]:
+            best[pod] = candidate
+    return {pod: entry[2] for pod, entry in best.items()}
+
+
+def _invoice_matches_supply(
+    inv: dict[str, Any],
+    supply_code: str,
+    supply_type: str,
+    total_same_type: int,
+    pod: str = "",
+    known_codes: frozenset[str] = frozenset(),
+    allow_pod_fallback: bool = True,
+) -> bool:
     """Determine whether an invoice belongs to a given supply."""
     supplies = inv.get("supplies")
     if isinstance(supplies, list) and supplies:
         for sup in supplies:
             if isinstance(sup, dict) and str(sup.get("supplyCode") or "") == supply_code:
                 return True
+        # Alperia re-codes a supply when a contract moves to its new system
+        # (e.g. "ASN-0000xxxx" -> numeric code): invoices keep the old supplyCode,
+        # which no current supply lists. Fall back to POD/PDR when the invoice's
+        # supplyCode does not belong to any other known supply.
+        if pod and allow_pod_fallback:
+            for sup in supplies:
+                if not isinstance(sup, dict):
+                    continue
+                if str(sup.get("supplyCode") or "") in known_codes:
+                    continue
+                inv_pod = str(
+                    sup.get("pointOfDelivery") or sup.get("redeliveryPoint") or ""
+                ).strip()
+                if inv_pod and inv_pod.upper() == pod.upper():
+                    return True
         return False
     # Fallback when invoice doesn't list supplies explicitly and there's only one supply of that type
     inv_type = str(inv.get("serviceType") or "")
@@ -124,6 +187,8 @@ def build_supply_data(
     doc_cache: dict[str, dict[str, Any]],
     total_same_type: int,
     today: date | None = None,
+    known_codes: frozenset[str] = frozenset(),
+    allow_pod_fallback: bool = True,
 ) -> AlperiaSupplyData:
     """Aggregate raw supply JSON, invoices, and parsed document details into AlperiaSupplyData."""
     ref_today = today or datetime.now(UTC).date()
@@ -142,10 +207,19 @@ def build_supply_data(
     )
 
     # Filter & sort invoices belonging to this supply (newest billing period first)
+    raw_pod = _supply_pod(supply)
     matching = [
         inv
         for inv in all_invoices
-        if _invoice_matches_supply(inv, supply_code, supply_type, total_same_type)
+        if _invoice_matches_supply(
+            inv,
+            supply_code,
+            supply_type,
+            total_same_type,
+            raw_pod,
+            known_codes,
+            allow_pod_fallback=allow_pod_fallback,
+        )
     ]
     matching.sort(
         key=lambda inv: (
@@ -184,8 +258,18 @@ def build_supply_data(
         and inv.get("amount") is not None
     ]
     yearly_spend = round(sum(float(inv["amount"]) for inv in recent_12m), 2) if recent_12m else None
+    # Divide by the months the bills cover, not the bill count, so bimonthly
+    # bills still yield a true monthly average.
+    months_covered = sum(
+        _months_in_period(
+            _parse_iso_date(inv.get("period_start")), _parse_iso_date(inv.get("period_end"))
+        )
+        for inv in recent_12m
+    )
     average_monthly_bill = (
-        round(yearly_spend / len(recent_12m), 2) if yearly_spend is not None and recent_12m else None
+        round(yearly_spend / months_covered, 2)
+        if yearly_spend is not None and months_covered
+        else None
     )
 
     # Merge parsed XLSX + PDF data for the latest invoice (if available in cache)
@@ -221,8 +305,18 @@ def build_supply_data(
             if scontrino.get("quota_potenza_amount") is not None
             else xlsx_breakdown.get("quota_potenza")
         )
+        # quota_fissa / quota_potenza are totals across all months covered by the bill.
+        bill_months = int(
+            xlsx_data.get("months_billed")
+            or _months_in_period(
+                _parse_iso_date(latest_inv.get("period_start")),
+                _parse_iso_date(latest_inv.get("period_end")),
+            )
+        )
         fixed_monthly_cost = (
-            round(float(quota_fissa or 0.0) + float(quota_potenza or 0.0), 2)
+            round(
+                (float(quota_fissa or 0.0) + float(quota_potenza or 0.0)) / max(1, bill_months), 2
+            )
             if (quota_fissa is not None or quota_potenza is not None)
             else xlsx_data.get("fixed_monthly_cost")
         )
@@ -277,6 +371,13 @@ def build_supply_data(
             monthly_history.append(enriched)
 
         conditions_expiry = _parse_iso_date(offer_box.get("conditions_expiry_date"))
+        # A bill whose period ends before the active contract started describes
+        # the previous offer: do not report its expiry or offer box as current.
+        activation = _parse_iso_date(supply.get("activationDate") or supply.get("startDate"))
+        bill_end = _parse_iso_date(latest_inv.get("period_end"))
+        from_previous_contract = bool(activation and bill_end and bill_end < activation)
+        if from_previous_contract:
+            conditions_expiry = None
         days_to_expiry = (
             (conditions_expiry - ref_today).days if conditions_expiry is not None else None
         )
@@ -321,9 +422,14 @@ def build_supply_data(
             "breakdown": xlsx_breakdown,
             "line_items": xlsx_data.get("line_items") or [],
             "scontrino": scontrino,
-            "offer_box": offer_box,
+            # Keep previous contract's offer box separate so it is not shown as active.
+            "offer_box": {} if from_previous_contract else offer_box,
+            "previous_offer_box": offer_box if from_previous_contract else {},
             "conditions_expiry_date": conditions_expiry,
             "days_to_offer_expiry": days_to_expiry,
+            "months_billed": bill_months,
+            "from_previous_contract": from_previous_contract,
+            "consumption_periods": cons_detail.get("periods") or [],
             "payment_situation": pdf_data.get("payment_situation"),
             "emergency_phone": pdf_data.get("emergency_phone"),
         }
@@ -375,7 +481,8 @@ def build_supply_data(
         stipulated_at=(contract.get("stipulatedAt") or "")[:10] or None,
         distributor=str(supply.get("distributor") or "") or None,
         invoices=summaries,
-        invoice_count=int(matching[0].get("totalCount") or len(summaries)) if matching else 0,
+        # totalCount is customer-wide, not per supply: count matched invoices instead.
+        invoice_count=len(summaries),
         latest_invoice=latest_inv,
         unpaid_invoices=unpaid,
         overdue_invoices=overdue,
@@ -508,16 +615,25 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
         if not invoice_code:
             return False
         cached = self._doc_cache.get(invoice_code)
-        if isinstance(cached, dict) and cached.get("xlsx") and cached.get("pdf"):
+        fresh = isinstance(cached, dict) and cached.get("parser_version") == _PARSER_VERSION
+        if fresh and cached.get("xlsx") and cached.get("pdf"):
             return False
 
+        # Documents parsed by an older parser are re-parsed while keeping the
+        # previous result until the new parse succeeds.
         entry_cache: dict[str, Any] = dict(cached) if isinstance(cached, dict) else {}
+        need_xlsx = not fresh or not entry_cache.get("xlsx")
+        need_pdf = not fresh or not entry_cache.get("pdf")
+        xlsx_done = not need_xlsx
+        pdf_done = not need_pdf
         modified = False
 
         # 1. Detailed XLSX breakdown
         doc_number = invoice.get("documentNumber")
         doc_date = invoice.get("documentDate")
-        if not entry_cache.get("xlsx") and doc_number and doc_date:
+        if need_xlsx and not (doc_number and doc_date):
+            xlsx_done = True
+        elif need_xlsx:
             try:
                 _, raw_xlsx = await self.api.async_download_invoice_detail_xlsx(
                     self.customer_code, str(doc_number), str(doc_date)
@@ -526,25 +642,38 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
                     parse_invoice_detail_xlsx, raw_xlsx
                 )
                 modified = True
-            except (AlperiaNotFoundError, AlperiaApiError) as err:
+                xlsx_done = True
+            except AlperiaNotFoundError as err:
+                _LOGGER.debug("Invoice XLSX detail not found for %s: %s", invoice_code, err)
+                xlsx_done = True
+            except AlperiaApiError as err:
                 _LOGGER.debug("Invoice XLSX detail unavailable for %s: %s", invoice_code, err)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Failed to parse invoice XLSX for %s: %s", invoice_code, err)
 
         # 2. Invoice PDF (Scontrino dell'energia, F1/F2/F3, meter readings, monthly history)
         file_id = invoice.get("invoiceFileId")
-        if not entry_cache.get("pdf") and file_id:
+        if need_pdf and not file_id:
+            pdf_done = True
+        elif need_pdf:
             try:
                 _, raw_pdf = await self.api.async_download_file(str(file_id))
                 entry_cache["pdf"] = await self.hass.async_add_executor_job(
                     parse_invoice_pdf, raw_pdf
                 )
                 modified = True
-            except (AlperiaNotFoundError, AlperiaApiError) as err:
+                pdf_done = True
+            except AlperiaNotFoundError as err:
+                _LOGGER.debug("Invoice PDF not found for %s: %s", invoice_code, err)
+                pdf_done = True
+            except AlperiaApiError as err:
                 _LOGGER.debug("Invoice PDF unavailable for %s: %s", invoice_code, err)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Failed to parse invoice PDF for %s: %s", invoice_code, err)
 
+        if xlsx_done and pdf_done and entry_cache.get("parser_version") != _PARSER_VERSION:
+            entry_cache["parser_version"] = _PARSER_VERSION
+            modified = True
         if modified:
             self._doc_cache[invoice_code] = entry_cache
         return modified
@@ -571,6 +700,10 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
         for sup in supplies_raw:
             st = str(sup.get("supplyType") or SUPPLY_TYPE_POWER).lower()
             type_counts[st] = type_counts.get(st, 0) + 1
+        known_codes = frozenset(
+            str(sup.get("supplyCode")) for sup in supplies_raw if sup.get("supplyCode")
+        )
+        pod_owners = _build_pod_fallback_owners(supplies_raw)
 
         # Parse latest invoice PDF + XLSX per supply (only when not already cached!)
         cache_dirty = False
@@ -580,11 +713,19 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
                 sup_type = str(sup.get("supplyType") or SUPPLY_TYPE_POWER)
                 if sup_type.lower() != SUPPLY_TYPE_POWER.lower():
                     continue
+                sup_pod = _supply_pod(sup)
+                allow_pod = not sup_pod or pod_owners.get(sup_pod.upper()) == sup_code
                 matching = [
                     inv
                     for inv in invoices_raw
                     if _invoice_matches_supply(
-                        inv, sup_code, sup_type, type_counts.get(sup_type.lower(), 0)
+                        inv,
+                        sup_code,
+                        sup_type,
+                        type_counts.get(sup_type.lower(), 0),
+                        sup_pod,
+                        known_codes,
+                        allow_pod_fallback=allow_pod,
                     )
                 ]
                 matching.sort(
@@ -607,6 +748,8 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
             if not sup_code:
                 continue
             sup_type = str(sup.get("supplyType") or SUPPLY_TYPE_POWER)
+            sup_pod = _supply_pod(sup)
+            allow_pod = not sup_pod or pod_owners.get(sup_pod.upper()) == sup_code
             if not customer_segment:
                 cust = (sup.get("contract") or {}).get("customer") or {}
                 customer_segment = cust.get("segment")
@@ -615,6 +758,8 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
                 invoices_raw,
                 self._doc_cache,
                 type_counts.get(sup_type.lower(), 0),
+                known_codes=known_codes,
+                allow_pod_fallback=allow_pod,
             )
 
         notif_list = []
