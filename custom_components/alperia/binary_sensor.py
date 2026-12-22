@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import AlperiaConfigEntry
 from .coordinator import AlperiaDataUpdateCoordinator, AlperiaSupplyData
-from .entity import AlperiaSupplyEntity
+from .entity import AlperiaSupplyEntity, async_setup_supply_entities
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -89,9 +89,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up Alperia binary sensors from a config entry."""
     coordinator = entry.runtime_data
-    entities: list[AlperiaBinarySensorEntity] = []
-    if coordinator.data:
-        for supply_code in coordinator.data.supplies:
-            for desc in BINARY_SENSOR_DESCRIPTIONS:
-                entities.append(AlperiaBinarySensorEntity(coordinator, supply_code, desc))
-    async_add_entities(entities)
+    async_setup_supply_entities(
+        entry,
+        async_add_entities,
+        lambda supply: [
+            AlperiaBinarySensorEntity(coordinator, supply.supply_code, desc)
+            for desc in BINARY_SENSOR_DESCRIPTIONS
+        ],
+    )

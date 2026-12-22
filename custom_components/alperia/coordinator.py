@@ -20,7 +20,6 @@ from .api import (
     AlperiaApiError,
     AlperiaAuthError,
     AlperiaConnectionError,
-    AlperiaNotFoundError,
 )
 from .const import (
     CONF_CUSTOMER_CODE,
@@ -36,22 +35,68 @@ from .const import (
     STORAGE_VERSION,
     SUPPLY_TYPE_POWER,
 )
-from .parsers import parse_invoice_detail_xlsx, parse_invoice_pdf
+from .parsers import (
+    months_covered,
+    months_in_days,
+    parse_invoice_detail_xlsx,
+    parse_invoice_pdf,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 _MAX_CACHED_INVOICES = 24
 # Bump when parsers.py changes extracted fields so cached documents parsed by
 # an older version are downloaded and parsed again automatically.
-_PARSER_VERSION = 2
+_PARSER_VERSION = 3
 
 
-def _months_in_period(start: date | None, end: date | None) -> int:
+def _months_in_period(start: date | None, end: date | None) -> int | None:
     """Return months spanned by a billing period (1 monthly, 2 bimonthly, etc.)."""
     if start is None or end is None or end < start:
-        return 1
-    days = (end - start).days + 1
-    return max(1, round(days / 30.4375))
+        return None
+    return months_in_days((end - start).days + 1)
+
+
+def _average_monthly_spend(invoices: list[dict[str, Any]], spend: float | None) -> float | None:
+    """Divide the spend by the months the bills cover, not by the bill count.
+
+    Each month counts once, so a credit note and the reissued bill for the same
+    period do not lower the average.
+    """
+    if spend is None:
+        return None
+    periods: list[tuple[str, str]] = []
+    undated = 0
+    for inv in invoices:
+        start = _parse_iso_date(inv.get("period_start"))
+        end = _parse_iso_date(inv.get("period_end"))
+        if start and end and end >= start:
+            periods.append((start.isoformat(), end.isoformat()))
+        elif float(inv["amount"]) > 0:
+            undated += 1
+    months = months_covered(periods) + undated
+    return round(spend / months, 2) if months else None
+
+
+def _bill_amounts_by_month(invoices: list[dict[str, Any]]) -> dict[tuple[int, int], float]:
+    """Map (year, month) to the amount of the bill covering it, newest bill first."""
+    amounts: dict[tuple[int, int], float] = {}
+    dated = [
+        (_parse_iso_date(inv.get("period_start")), end, float(inv["amount"]))
+        for inv in invoices
+        if (end := _parse_iso_date(inv.get("period_end"))) and inv.get("amount") is not None
+    ]
+    for _start, end, amount in dated:
+        amounts.setdefault((end.year, end.month), amount)
+    # Then the earlier months of bills that cover more than one
+    for start, end, amount in dated:
+        if start is None:
+            continue
+        year, month = start.year, start.month
+        while (year, month) < (end.year, end.month):
+            amounts.setdefault((year, month), amount)
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return amounts
 
 
 def _parse_iso_date(value: str | None) -> date | None:
@@ -258,19 +303,7 @@ def build_supply_data(
         and inv.get("amount") is not None
     ]
     yearly_spend = round(sum(float(inv["amount"]) for inv in recent_12m), 2) if recent_12m else None
-    # Divide by the months the bills cover, not the bill count, so bimonthly
-    # bills still yield a true monthly average.
-    months_covered = sum(
-        _months_in_period(
-            _parse_iso_date(inv.get("period_start")), _parse_iso_date(inv.get("period_end"))
-        )
-        for inv in recent_12m
-    )
-    average_monthly_bill = (
-        round(yearly_spend / months_covered, 2)
-        if yearly_spend is not None and months_covered
-        else None
-    )
+    average_monthly_bill = _average_monthly_spend(recent_12m, yearly_spend)
 
     # Merge parsed XLSX + PDF data for the latest invoice (if available in cache)
     latest_doc: dict[str, Any] = {}
@@ -306,16 +339,19 @@ def build_supply_data(
             else xlsx_breakdown.get("quota_potenza")
         )
         # quota_fissa / quota_potenza are totals across all months covered by the bill.
+        # Trust the period of the invoice first: its lines can also list adjustments
+        # for older months.
         bill_months = int(
-            xlsx_data.get("months_billed")
-            or _months_in_period(
+            _months_in_period(
                 _parse_iso_date(latest_inv.get("period_start")),
                 _parse_iso_date(latest_inv.get("period_end")),
             )
+            or xlsx_data.get("months_billed")
+            or 1
         )
         fixed_monthly_cost = (
             round(
-                (float(quota_fissa or 0.0) + float(quota_potenza or 0.0)) / max(1, bill_months), 2
+                (float(quota_fissa or 0.0) + float(quota_potenza or 0.0)) / bill_months, 2
             )
             if (quota_fissa is not None or quota_potenza is not None)
             else xlsx_data.get("fixed_monthly_cost")
@@ -327,16 +363,7 @@ def build_supply_data(
             effective_kwh_cost = round(float(scontrino["totale_bolletta"]) / float(billed_kwh), 4)
 
         # Enrich PDF monthly history with calendar year and matched invoice amounts
-        amount_by_ym: dict[tuple[int, int], float] = {}
-        amount_by_month: dict[int, float] = {}
-        for inv in summaries:
-            pe = _parse_iso_date(inv.get("period_end"))
-            if pe and inv.get("amount") is not None:
-                ym = (pe.year, pe.month)
-                if ym not in amount_by_ym:
-                    amount_by_ym[ym] = float(inv["amount"])
-                if pe.month not in amount_by_month:
-                    amount_by_month[pe.month] = float(inv["amount"])
+        amount_by_ym = _bill_amounts_by_month(summaries)
 
         raw_history = list(pdf_data.get("monthly_history") or [])
         anchor_end = _parse_iso_date(latest_inv.get("period_end")) if latest_inv else None
@@ -366,8 +393,6 @@ def build_supply_data(
                 enriched["year"] = yr
             if yr is not None and isinstance(m_num, int) and (yr, m_num) in amount_by_ym:
                 enriched["bill_amount"] = amount_by_ym[(yr, m_num)]
-            elif isinstance(m_num, int) and m_num in amount_by_month:
-                enriched["bill_amount"] = amount_by_month[m_num]
             monthly_history.append(enriched)
 
         conditions_expiry = _parse_iso_date(offer_box.get("conditions_expiry_date"))
@@ -454,6 +479,12 @@ def build_supply_data(
         days_to_expiry_val is not None and days_to_expiry_val <= OFFER_EXPIRY_WARNING_DAYS
     )
 
+    # totalCount is customer-wide, not per supply: use it only when every invoice
+    # belongs to this supply, otherwise count the matched ones.
+    invoice_count = len(summaries)
+    if matching and len(known_codes) <= 1 and len(matching) == len(all_invoices):
+        invoice_count = max(invoice_count, int(matching[0].get("totalCount") or 0))
+
     return AlperiaSupplyData(
         supply_code=supply_code,
         supply_type=supply_type,
@@ -481,8 +512,7 @@ def build_supply_data(
         stipulated_at=(contract.get("stipulatedAt") or "")[:10] or None,
         distributor=str(supply.get("distributor") or "") or None,
         invoices=summaries,
-        # totalCount is customer-wide, not per supply: count matched invoices instead.
-        invoice_count=len(summaries),
+        invoice_count=invoice_count,
         latest_invoice=latest_inv,
         unpaid_invoices=unpaid,
         overdue_invoices=overdue,
@@ -615,25 +645,21 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
         if not invoice_code:
             return False
         cached = self._doc_cache.get(invoice_code)
-        fresh = isinstance(cached, dict) and cached.get("parser_version") == _PARSER_VERSION
-        if fresh and cached.get("xlsx") and cached.get("pdf"):
-            return False
-
-        # Documents parsed by an older parser are re-parsed while keeping the
-        # previous result until the new parse succeeds.
         entry_cache: dict[str, Any] = dict(cached) if isinstance(cached, dict) else {}
-        need_xlsx = not fresh or not entry_cache.get("xlsx")
-        need_pdf = not fresh or not entry_cache.get("pdf")
-        xlsx_done = not need_xlsx
-        pdf_done = not need_pdf
+        # Each document has its own parser version. One parsed by an older parser
+        # is parsed again; its result stays, still marked as old, until the new
+        # parse succeeds, so an error or a 404 never turns old data into current.
+        entry_cache.pop("parser_version", None)
+        need_xlsx = (
+            not entry_cache.get("xlsx") or entry_cache.get("xlsx_version") != _PARSER_VERSION
+        )
+        need_pdf = not entry_cache.get("pdf") or entry_cache.get("pdf_version") != _PARSER_VERSION
         modified = False
 
         # 1. Detailed XLSX breakdown
         doc_number = invoice.get("documentNumber")
         doc_date = invoice.get("documentDate")
-        if need_xlsx and not (doc_number and doc_date):
-            xlsx_done = True
-        elif need_xlsx:
+        if need_xlsx and doc_number and doc_date:
             try:
                 _, raw_xlsx = await self.api.async_download_invoice_detail_xlsx(
                     self.customer_code, str(doc_number), str(doc_date)
@@ -641,11 +667,8 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
                 entry_cache["xlsx"] = await self.hass.async_add_executor_job(
                     parse_invoice_detail_xlsx, raw_xlsx
                 )
+                entry_cache["xlsx_version"] = _PARSER_VERSION
                 modified = True
-                xlsx_done = True
-            except AlperiaNotFoundError as err:
-                _LOGGER.debug("Invoice XLSX detail not found for %s: %s", invoice_code, err)
-                xlsx_done = True
             except AlperiaApiError as err:
                 _LOGGER.debug("Invoice XLSX detail unavailable for %s: %s", invoice_code, err)
             except Exception as err:  # noqa: BLE001
@@ -653,27 +676,19 @@ class AlperiaDataUpdateCoordinator(DataUpdateCoordinator[AlperiaCoordinatorData]
 
         # 2. Invoice PDF (Scontrino dell'energia, F1/F2/F3, meter readings, monthly history)
         file_id = invoice.get("invoiceFileId")
-        if need_pdf and not file_id:
-            pdf_done = True
-        elif need_pdf:
+        if need_pdf and file_id:
             try:
                 _, raw_pdf = await self.api.async_download_file(str(file_id))
                 entry_cache["pdf"] = await self.hass.async_add_executor_job(
                     parse_invoice_pdf, raw_pdf
                 )
+                entry_cache["pdf_version"] = _PARSER_VERSION
                 modified = True
-                pdf_done = True
-            except AlperiaNotFoundError as err:
-                _LOGGER.debug("Invoice PDF not found for %s: %s", invoice_code, err)
-                pdf_done = True
             except AlperiaApiError as err:
                 _LOGGER.debug("Invoice PDF unavailable for %s: %s", invoice_code, err)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Failed to parse invoice PDF for %s: %s", invoice_code, err)
 
-        if xlsx_done and pdf_done and entry_cache.get("parser_version") != _PARSER_VERSION:
-            entry_cache["parser_version"] = _PARSER_VERSION
-            modified = True
         if modified:
             self._doc_cache[invoice_code] = entry_cache
         return modified

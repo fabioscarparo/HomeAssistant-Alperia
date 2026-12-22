@@ -9,6 +9,9 @@ import sys
 import tempfile
 import types
 import unittest
+from dataclasses import dataclass, field
+from datetime import timedelta
+from types import SimpleNamespace
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMP_DIR = REPO_ROOT / "custom_components" / "alperia"
@@ -65,6 +68,102 @@ def _load_modules() -> tuple[types.ModuleType, types.ModuleType]:
 
 
 CARD_MOD, DIAG_MOD = _load_modules()
+
+
+def _load_entity_module() -> types.ModuleType:
+    """Load entity.py with lightweight Home Assistant stubs."""
+    ha_stubs = {
+        "homeassistant.config_entries": {"ConfigEntry": object},
+        "homeassistant.core": {"callback": lambda func: func},
+        "homeassistant.helpers": {},
+        "homeassistant.helpers.device_registry": {"DeviceInfo": dict},
+        "homeassistant.helpers.entity": {"Entity": object},
+        "homeassistant.helpers.entity_platform": {"AddEntitiesCallback": object},
+        "homeassistant.helpers.update_coordinator": {
+            "CoordinatorEntity": type(
+                "CoordinatorEntity", (), {"__class_getitem__": classmethod(lambda cls, _x: cls)}
+            ),
+        },
+    }
+    for mod_name, attrs in ha_stubs.items():
+        mod = sys.modules.setdefault(mod_name, types.ModuleType(mod_name))
+        for key, value in attrs.items():
+            if not hasattr(mod, key):
+                setattr(mod, key, value)
+
+    pkg_name = "alperia_entity_testpkg"
+    pkg = types.ModuleType(pkg_name)
+    pkg.__path__ = [str(COMP_DIR)]
+    sys.modules[pkg_name] = pkg
+    coordinator = types.ModuleType(f"{pkg_name}.coordinator")
+    coordinator.AlperiaDataUpdateCoordinator = object
+    coordinator.AlperiaSupplyData = object
+    sys.modules[f"{pkg_name}.coordinator"] = coordinator
+    for sub in ("const", "entity"):
+        spec = importlib.util.spec_from_file_location(f"{pkg_name}.{sub}", COMP_DIR / f"{sub}.py")
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[f"{pkg_name}.{sub}"] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+class TestNewSupplies(unittest.TestCase):
+    """Entities of a supply that shows up after setup."""
+
+    def test_entities_are_added_once_for_each_new_supply(self) -> None:
+        entity_mod = _load_entity_module()
+        listeners: list = []
+        coordinator = SimpleNamespace(
+            data=SimpleNamespace(supplies={"OLD": "old supply"}),
+            async_add_listener=lambda func: listeners.append(func) or (lambda: None),
+        )
+        unload: list = []
+        entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=unload.append)
+        added: list[list[str]] = []
+        entity_mod.async_setup_supply_entities(entry, added.append, lambda supply: [supply])
+        self.assertEqual(added, [["old supply"]])
+        self.assertEqual(len(unload), 1)
+
+        # The supply is re-coded, then the same data comes again
+        coordinator.data.supplies = {"NEW": "new supply"}
+        listeners[0]()
+        listeners[0]()
+        self.assertEqual(added, [["old supply"], ["new supply"]])
+
+
+@dataclass
+class _FakeData:
+    customer_code: str = "100001"
+    supplies: dict = field(default_factory=dict)
+    open_requests: list = field(default_factory=list)
+
+
+class TestDiagnosticsExport(unittest.IsolatedAsyncioTestCase):
+    """The diagnostics file must be safe to attach to a public issue."""
+
+    async def test_service_requests_are_only_counted(self) -> None:
+        async def _integration(_hass, _domain):
+            return SimpleNamespace(version="0.0.0")
+
+        DIAG_MOD.async_get_integration = _integration
+        request = {"customerName": "Maria Rossi", "notes": "Chiamare il 333 0000000"}
+        entry = SimpleNamespace(
+            state=SimpleNamespace(value="loaded"),
+            data={"username": "user@example.com", "customer_code": "100001"},
+            options={},
+            runtime_data=SimpleNamespace(
+                data=_FakeData(open_requests=[request]),
+                last_update_success=True,
+                update_interval=timedelta(hours=6),
+            ),
+        )
+        hass = SimpleNamespace(config=SimpleNamespace(language="it", time_zone="Europe/Rome"))
+        out = await DIAG_MOD.async_get_config_entry_diagnostics(hass, entry)
+        dumped = json.dumps(out)
+        for secret in ("Maria Rossi", "333 0000000", "user@example.com", "100001"):
+            self.assertNotIn(secret, dumped)
+        self.assertEqual(out["coordinator"]["data"]["open_requests_count"], 1)
 
 
 class TestLovelaceCardAndDiagnostics(unittest.TestCase):

@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from . import AlperiaConfigEntry
 from .coordinator import AlperiaDataUpdateCoordinator
-from .entity import AlperiaSupplyEntity
+from .entity import AlperiaSupplyEntity, async_setup_supply_entities
 
 
 def _parse_date(iso_str: str | None) -> date | None:
@@ -157,8 +157,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up Alperia calendar entities from a config entry."""
     coordinator = entry.runtime_data
-    if coordinator.data:
-        async_add_entities(
-            AlperiaCalendarEntity(coordinator, supply_code)
-            for supply_code in coordinator.data.supplies
-        )
+    async_setup_supply_entities(
+        entry,
+        async_add_entities,
+        lambda supply: [AlperiaCalendarEntity(coordinator, supply.supply_code)],
+    )

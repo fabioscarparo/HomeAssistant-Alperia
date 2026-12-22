@@ -9,7 +9,7 @@
  * Energy Dashboard CIE LAB shades, native <ha-form> editor, native <dialog>).
  */
 (() => {
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const CARD_TAG = "alperia-bill-estimate-card";
 const EDITOR_TAG = "alperia-bill-estimate-card-editor";
 const INTEGRATION_DOMAIN = "alperia";
@@ -66,6 +66,7 @@ const STRINGS = {
     per_kwh_short: "€/kWh",
     vs_avg: "vs media",
     vs_last: "vs ultima",
+    vs_last_month: "vs ultima, al mese",
     seg_usage: "Consumi",
     seg_fixed: "Fissa",
     seg_power: "Potenza",
@@ -105,6 +106,7 @@ const STRINGS = {
     row_kwh_used: "Consumo considerato",
     row_delta_avg: "Scostamento vs media 12 mesi",
     row_delta_last: "Scostamento vs ultima bolletta",
+    row_delta_last_month: "Scostamento vs ultima bolletta, al mese",
     sim_title: "Simula consumo mensile",
     sim_kwh_label: "Consumo mensile simulato",
     sim_month_label: "Mese di riferimento",
@@ -182,6 +184,7 @@ const STRINGS = {
     per_kwh_short: "€/kWh",
     vs_avg: "vs avg",
     vs_last: "vs last",
+    vs_last_month: "vs last, per month",
     seg_usage: "Usage",
     seg_fixed: "Fixed",
     seg_power: "Power",
@@ -221,6 +224,7 @@ const STRINGS = {
     row_kwh_used: "Energy used",
     row_delta_avg: "Delta vs 12-month avg",
     row_delta_last: "Delta vs last bill",
+    row_delta_last_month: "Delta vs last bill, per month",
     sim_title: "Simulate monthly usage",
     sim_kwh_label: "Simulated monthly usage",
     sim_month_label: "Reference month",
@@ -298,6 +302,7 @@ const STRINGS = {
     per_kwh_short: "€/kWh",
     vs_avg: "vs. Ø",
     vs_last: "vs. letzte",
+    vs_last_month: "vs. letzte, pro Monat",
     seg_usage: "Verbrauch",
     seg_fixed: "Fix",
     seg_power: "Leistung",
@@ -337,6 +342,7 @@ const STRINGS = {
     row_kwh_used: "Berechneter Verbrauch",
     row_delta_avg: "Abweichung vs. 12-Monats-Ø",
     row_delta_last: "Abweichung vs. letzte Rechnung",
+    row_delta_last_month: "Abweichung vs. letzte Rechnung, pro Monat",
     sim_title: "Monatsverbrauch simulieren",
     sim_kwh_label: "Simulierter Monatsverbrauch",
     sim_month_label: "Bezugsmonat",
@@ -417,9 +423,10 @@ function getStrings(hass) {
 }
 
 function resolveNumberLocale(hass) {
-  // Same mapping as Home Assistant's numberFormatToLocale and alperia-card.js
+  // Same mapping as Home Assistant's formatNumber and alperia-card.js: "none" is
+  // en-US without grouping (see fmtNum)
   const nf = hass?.locale?.number_format;
-  if (nf === "comma_decimal") return "en-US";
+  if (nf === "comma_decimal" || nf === "none") return "en-US";
   if (nf === "decimal_comma") return "de-DE";
   if (nf === "space_comma") return "fr-FR";
   return hass?.locale?.language || hass?.language || "it-IT";
@@ -673,6 +680,102 @@ function estimatePeriodMonths(startIso, endIso, billingFrequency) {
   return String(billingFrequency || "").toLowerCase() === "bimonthly" ? 2 : 1;
 }
 
+// kWh billed by a set of lines, same rules as _billed_kwh in parsers.py: price
+// components that repeat the same kWh (e.g. indexed PUN + spread) count once,
+// credits (negative quantity) are subtracted.
+// No lookbehind here: older Safari versions fail to load the whole file with it.
+const BAND_RE = /(^|[^A-Z0-9])(?:F2\s*[-/+]\s*F3|F23|F[0-3]|OFF[\s-]?PEAK|PEAK)(?=[^A-Z0-9]|$)/g;
+
+function sameKwh(a, b) {
+  return Math.abs(a - b) <= Math.max(0.5, 0.01 * Math.max(Math.abs(a), Math.abs(b)));
+}
+
+function distinctKwh(quantities) {
+  const distinct = [];
+  for (const q of [...quantities].sort((a, b) => a - b)) {
+    if (q > 0 && !distinct.some((d) => sameKwh(q, d))) distinct.push(q);
+  }
+  const sum = distinct.reduce((a, b) => a + b, 0);
+  const largest = distinct[distinct.length - 1] || 0;
+  // The largest one can also repeat the kWh that the others split between them
+  return distinct.length > 2 && sameKwh(largest, sum - largest) ? largest : sum;
+}
+
+function sumPeriodKwh(periods) {
+  const span = (p) => (p.start && p.end ? Date.parse(p.end) - Date.parse(p.start) : 0);
+  const kept = [];
+  for (const p of [...periods].sort((a, b) => span(a) - span(b))) {
+    const inner = kept.filter(
+      (k) => p.start && p.end && k.start && k.end && p.start <= k.start && k.end <= p.end
+    );
+    // A line for the whole bill can repeat the kWh already listed month by month
+    if (inner.length && sameKwh(p.kwh, inner.reduce((a, k) => a + k.kwh, 0))) continue;
+    kept.push(p);
+  }
+  return kept.reduce((a, p) => a + p.kwh, 0);
+}
+
+function billedKwh(items) {
+  const periods = new Map();
+  for (const item of items) {
+    const qty = Number(item.quantity) || 0;
+    if (qty === 0) continue;
+    const start = item.start_date || "";
+    const end = item.end_date || "";
+    const key = `${start}|${end}`;
+    if (!periods.has(key)) periods.set(key, { start, end, charged: {}, credited: {} });
+    const component = `${item.code || ""} ${item.description || ""}`
+      .toUpperCase()
+      .replace(BAND_RE, "$1 ")
+      .replace(/[^A-Z0-9]+/g, " ")
+      .trim();
+    const side = qty > 0 ? periods.get(key).charged : periods.get(key).credited;
+    side[component] = (side[component] || 0) + Math.abs(qty);
+  }
+  return sumPeriodKwh(
+    [...periods.values()].map(({ start, end, charged, credited }) => ({
+      start,
+      end,
+      kwh: distinctKwh(Object.values(charged)) - distinctKwh(Object.values(credited)),
+    }))
+  );
+}
+
+// Lines of the billed period. A bill can also list one-off adjustments for older
+// months: they say nothing about the price of the next kWh or month.
+function currentBillLines(lineItems, periodStart, periodEnd) {
+  const from = Date.parse(String(periodStart || "").slice(0, 10));
+  const to = Date.parse(String(periodEnd || "").slice(0, 10));
+  if (Number.isNaN(from) || Number.isNaN(to)) return lineItems;
+  const tolerance = 3 * 86400000;
+  const current = lineItems.filter((item) => {
+    const start = Date.parse(item.start_date || "");
+    const end = Date.parse(item.end_date || "");
+    if (Number.isNaN(start) || Number.isNaN(end)) return true;
+    return start >= from - tolerance && end <= to + tolerance;
+  });
+  const hasEnergy = (items) =>
+    items.some(
+      (item) =>
+        String(item.code || "").toUpperCase().startsWith("ENERGIA") && Number(item.quantity) > 0
+    );
+  // Dates that do not match the invoice: better every line than no price at all
+  return current.length === 0 || (hasEnergy(lineItems) && !hasEnergy(current)) ? lineItems : current;
+}
+
+// Months from January to October (the ones with Canone TV) in a billing period
+function countTvMonths(startIso, endIso) {
+  const start = String(startIso || "").match(/^(\d{4})-(\d{2})/);
+  const end = String(endIso || "").match(/^(\d{4})-(\d{2})/);
+  if (!start || !end) return null;
+  const last = Number(end[1]) * 12 + Number(end[2]) - 1;
+  let count = 0;
+  for (let i = Number(start[1]) * 12 + Number(start[2]) - 1; i <= last; i += 1) {
+    if (i % 12 < 10) count += 1;
+  }
+  return count;
+}
+
 function extractTariffModel(entityMap) {
   const getSt = (k) => entityMap[k]?.stateObj || null;
   const effState = getSt("effective_kwh_cost");
@@ -689,12 +792,16 @@ function extractTariffModel(entityMap) {
   const varState = getSt("variable_kwh_cost");
   const tvState = getSt("canone_tv");
 
-  const lineItems = Array.isArray(effAttrs.line_items) ? effAttrs.line_items : [];
   const breakdown = effAttrs.breakdown || {};
   const scontrino = effAttrs.scontrino || {};
 
   const periodStart = consAttrs.period_start || invAttrs.period_start || null;
   const periodEnd = consAttrs.period_end || invAttrs.period_end || null;
+  const lineItems = currentBillLines(
+    Array.isArray(effAttrs.line_items) ? effAttrs.line_items : [],
+    periodStart,
+    periodEnd
+  );
   const sourceMonths =
     effAttrs.months_billed != null && Number(effAttrs.months_billed) >= 1
       ? Number(effAttrs.months_billed)
@@ -721,24 +828,25 @@ function extractTariffModel(entityMap) {
 
   if (lineItems.length > 0) {
     source = "xlsx";
-    let energiaQty = 0;
+    const energiaLines = [];
+    const perditeLines = [];
     let energiaSum = 0;
-    let perditeQty = 0;
     let dispatchWeighted = 0;
     let gridVarWeighted = 0;
     let exciseTaxedQty = 0;
     let exciseTaxedSum = 0;
     let exciseExemptFound = false;
     let exciseTotal = 0;
-    let fallbackKwh = 0;
-    // A bill can list multiple energy/loss components per month (e.g. indexed
-    // PUN price + spread) with identical kWh, and bimonthly bills split each
-    // month separately: count kWh once per (period, band) and sum costs.
-    const energiaQtyByKey = {};
-    const perditeQtyByKey = {};
+    // kWh of the network lines, used when no energy line is found
     const fallbackByPeriod = {};
-    const bumpFallback = (pk, q) => {
-      if (q !== null && q > 0) fallbackByPeriod[pk] = Math.max(fallbackByPeriod[pk] || 0, q);
+    const bumpFallback = (item, q) => {
+      if (!q) return;
+      const start = item.start_date || "";
+      const end = item.end_date || "";
+      const key = `${start}|${end}`;
+      const p = (fallbackByPeriod[key] = fallbackByPeriod[key] || { start, end, charged: 0, credited: 0 });
+      if (q > 0) p.charged = Math.max(p.charged, q);
+      else p.credited = Math.max(p.credited, -q);
     };
     let fixedSaleTot = 0;
     let fixedGridTot = 0;
@@ -785,7 +893,6 @@ function extractTariffModel(entityMap) {
       const qty = item.quantity != null ? Number(item.quantity) : null;
       const up = item.unit_price != null ? Number(item.unit_price) : null;
       const tot = item.total != null ? Number(item.total) : null;
-      const periodKey = `${item.start_date || ""}|${item.end_date || ""}`;
 
       if (unit === "pdp") {
         const amt = tot !== null ? tot : qty !== null && up !== null ? qty * up : 0;
@@ -799,16 +906,10 @@ function extractTariffModel(entityMap) {
         const isEnergia = code.startsWith("ENERGIA") && !isLoss;
 
         if (isLoss) {
-          if (qty !== null && qty > 0) {
-            const bandMatch = `${code} ${String(item.description || "").toUpperCase()}`.match(/\bF[0-3]\b/);
-            const lk = `${periodKey}|${bandMatch ? bandMatch[0] : "F0"}`;
-            perditeQtyByKey[lk] = Math.max(perditeQtyByKey[lk] || 0, qty);
-          }
+          perditeLines.push(item);
         } else if (isEnergia) {
-          if (qty !== null && qty > 0) {
-            const bandMatch = `${code} ${String(item.description || "").toUpperCase()}`.match(/\bF[0-3]\b/);
-            const ek = `${periodKey}|${bandMatch ? bandMatch[0] : "F0"}`;
-            energiaQtyByKey[ek] = Math.max(energiaQtyByKey[ek] || 0, qty);
+          if (qty) {
+            energiaLines.push(item);
             if (tot !== null) energiaSum += tot;
             else if (up !== null) energiaSum += qty * up;
           }
@@ -824,19 +925,23 @@ function extractTariffModel(entityMap) {
           ) {
             exciseExemptFound = true;
           }
+        } else if (qty === 0) {
+          // One-off adjustment without kWh: not part of the price per kWh
         } else if (cat === "energy_sales") {
           if (tot !== null) dispatchWeighted += tot;
           else if (qty !== null && up !== null) dispatchWeighted += qty * up;
         } else if (cat === "network" || cat === "system_charges") {
           if (tot !== null) gridVarWeighted += tot;
           else if (qty !== null && up !== null) gridVarWeighted += qty * up;
-          bumpFallback(periodKey, qty);
+          bumpFallback(item, qty);
         }
       }
     }
-    energiaQty = Object.values(energiaQtyByKey).reduce((a, b) => a + b, 0);
-    perditeQty = Object.values(perditeQtyByKey).reduce((a, b) => a + b, 0);
-    fallbackKwh = Object.values(fallbackByPeriod).reduce((a, b) => a + b, 0);
+    const energiaQty = billedKwh(energiaLines);
+    const perditeQty = billedKwh(perditeLines);
+    const fallbackKwh = sumPeriodKwh(
+      Object.values(fallbackByPeriod).map((p) => ({ ...p, kwh: p.charged - p.credited }))
+    );
 
     const baseKwh = energiaQty > 0 ? energiaQty : fallbackKwh > 0 ? fallbackKwh : billedKwhRef || 0;
     if (baseKwh > 0) {
@@ -944,8 +1049,13 @@ function extractTariffModel(entityMap) {
   if (rawTv !== null && !Number.isNaN(rawTv)) {
     if (rawTv > 0) {
       tvAutoEnabled = true;
-      const perMonth = rawTv / sourceMonths;
-      tvFeeMonth = Math.abs(perMonth - 9.0) <= 0.5 ? 9.0 : r2(perMonth);
+      // Only January-October bills include the fee: divide by those months. A
+      // November-December bill with a late fee keeps the standard amount.
+      const tvMonths = Math.min(sourceMonths, countTvMonths(periodStart, periodEnd) ?? sourceMonths);
+      if (tvMonths > 0) {
+        const perMonth = rawTv / tvMonths;
+        tvFeeMonth = Math.abs(perMonth - 9.0) <= 0.5 ? 9.0 : r2(perMonth);
+      }
     } else if (refMonth !== null && refMonth <= 10) {
       // Invoice inside Jan-Oct had 0 EUR Canone TV -> non-resident or exempt
       tvAutoEnabled = false;
@@ -2571,6 +2681,9 @@ class AlperiaBillEstimateCard extends HTMLElement {
 
     const avgMonthlyBill = numState(this._getState("average_monthly_bill"));
     const lastInvoiceAmount = numState(this._getState("last_invoice_amount"));
+    // The estimate covers one month: compare it with one month of the last bill
+    const lastInvoiceMonthly =
+      lastInvoiceAmount !== null ? r2(lastInvoiceAmount / (model.sourceMonths || 1)) : null;
 
     return {
       now,
@@ -2590,6 +2703,7 @@ class AlperiaBillEstimateCard extends HTMLElement {
       projectedBill,
       avgMonthlyBill,
       lastInvoiceAmount,
+      lastInvoiceMonthly,
     };
   }
 
@@ -2728,8 +2842,9 @@ class AlperiaBillEstimateCard extends HTMLElement {
 
     const monthHtml = this._monthHtml(ctx, t, true);
 
-    const compareRef = ctx.avgMonthlyBill ?? ctx.lastInvoiceAmount;
-    const compareLabel = ctx.avgMonthlyBill !== null ? t.vs_avg : t.vs_last;
+    const compareRef = ctx.avgMonthlyBill ?? ctx.lastInvoiceMonthly;
+    const compareLabel =
+      ctx.avgMonthlyBill !== null ? t.vs_avg : ctx.model.sourceMonths > 1 ? t.vs_last_month : t.vs_last;
     let compareHtml = "";
     if (compareRef !== null) {
       const diff = activeBill.totale_da_pagare - compareRef;
@@ -3087,11 +3202,11 @@ class AlperiaBillEstimateCard extends HTMLElement {
             val: fmtSignedMoney(hass, p.totale_da_pagare - ctx.avgMonthlyBill),
           }
         : null,
-      ctx.lastInvoiceAmount !== null
+      ctx.lastInvoiceMonthly !== null
         ? {
             icon: "mdi:receipt-text-outline",
-            label: t.row_delta_last,
-            val: fmtSignedMoney(hass, p.totale_da_pagare - ctx.lastInvoiceAmount),
+            label: m.sourceMonths > 1 ? t.row_delta_last_month : t.row_delta_last,
+            val: fmtSignedMoney(hass, p.totale_da_pagare - ctx.lastInvoiceMonthly),
           }
         : null,
     ].filter(Boolean);
@@ -3215,6 +3330,10 @@ class AlperiaBillEstimateCard extends HTMLElement {
     if (sumHost) sumHost.innerHTML = summaryHtml;
     if (rowsHost) rowsHost.innerHTML = rowsHtml;
     if (valEl) valEl.textContent = `${fmtNum(this._hass, this._simKwh, 0)} kWh`;
+    for (const btn of contentEl.querySelectorAll('[data-action="sim-preset"]')) {
+      const active = Number(btn.dataset.kwh) === Math.round(this._simKwh);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
   }
 
   _renderSimulatorSheet(ctx, palette, t) {

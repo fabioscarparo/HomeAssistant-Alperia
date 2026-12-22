@@ -34,6 +34,7 @@ TO_REDACT = {
     "address",
     "supplyAddress",
     "legalAddress",
+    "related_entity_code",
 }
 
 
@@ -119,10 +120,15 @@ async def async_get_config_entry_diagnostics(
                     _add_replacement(replacements, fid, f"FILE_{file_counter}")
                     file_counter += 1
 
+        # Service requests are raw portal answers and can hold names, contacts and
+        # free text: export only how many there are.
+        snapshot = asdict(data)
+        snapshot["open_requests_count"] = len(snapshot.pop("open_requests"))
+
         diagnostics["coordinator"] = {
             "last_update_success": coordinator.last_update_success,
             "update_interval": str(coordinator.update_interval),
-            "data": _serialize(asdict(data)),
+            "data": async_redact_data(_serialize(snapshot), TO_REDACT),
         }
 
     pairs = sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True)

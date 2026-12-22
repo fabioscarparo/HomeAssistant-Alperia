@@ -24,7 +24,7 @@
 (() => {
 "use strict";
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const CARD_TAG = "alperia-supply-card";
 const EDITOR_TAG = "alperia-supply-card-editor";
 const INTEGRATION_DOMAIN = "alperia";
@@ -613,7 +613,7 @@ function getStrings(hass) {
 function resolveLocaleTag(hass) {
   const lang = hass?.locale?.language || hass?.language || "it-IT";
   const nf = hass?.locale?.number_format;
-  if (nf === "comma_decimal") return "en-US";
+  if (nf === "comma_decimal" || nf === "none") return "en-US";
   if (nf === "decimal_comma") return "de-DE";
   if (nf === "space_comma") return "fr-FR";
   return lang;

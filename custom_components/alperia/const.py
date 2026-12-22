@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "alperia"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 API_BASE_URL = "https://alp-ml-portali-prod.skylabs.work"
 PORTAL_URL = "https://customer.alperia.eu/casa"

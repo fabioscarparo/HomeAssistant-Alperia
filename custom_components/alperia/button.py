@@ -8,7 +8,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import AlperiaConfigEntry
 from .coordinator import AlperiaDataUpdateCoordinator
-from .entity import AlperiaSupplyEntity
+from .entity import AlperiaSupplyEntity, async_setup_supply_entities
 
 REFRESH_BUTTON_DESCRIPTION = ButtonEntityDescription(
     key="refresh_data",
@@ -42,8 +42,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up Alperia button entities from a config entry."""
     coordinator = entry.runtime_data
-    entities: list[AlperiaRefreshButtonEntity] = []
-    if coordinator.data:
-        for supply_code in coordinator.data.supplies:
-            entities.append(AlperiaRefreshButtonEntity(coordinator, supply_code))
-    async_add_entities(entities)
+    async_setup_supply_entities(
+        entry,
+        async_add_entities,
+        lambda supply: [AlperiaRefreshButtonEntity(coordinator, supply.supply_code)],
+    )

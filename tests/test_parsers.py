@@ -267,6 +267,123 @@ def _build_synthetic_pdf() -> bytes:
     return b"%PDF-1.4\n" + _stream(page1) + _stream(page2) + _stream(page3) + b"%%EOF\n"
 
 
+_SEP = ("2026-09-01", "2026-09-30")
+_OCT = ("2026-10-01", "2026-10-31")
+_MAR = ("2026-03-01", "2026-03-31")
+
+
+def _parse_lines(*lines: tuple) -> dict:
+    """Parse an XLSX built from (period, code, description, unit, qty, price, total) lines."""
+
+    def _sheet(rows: list[list[str]]) -> str:
+        body = "".join(
+            f'<row r="{r}">'
+            + "".join(
+                f'<c r="{chr(65 + c)}{r}" t="str"><v>{val}</v></c>' for c, val in enumerate(row)
+            )
+            + "</row>"
+            for r, row in enumerate(rows, start=1)
+        )
+        return (
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f"<sheetData>{body}</sheetData></worksheet>"
+        )
+
+    def _it_date(iso: str) -> str:
+        return "/".join(reversed(iso.split("-"))) if iso else ""
+
+    header = [
+        "Data inizio", "Data fine", "Codice voce fattura", "Descrizione voce",
+        "Unità di misura", "Quantità", "Prezzo unitario", "Totale",
+    ]
+    detail = [
+        [_it_date(period[0]), _it_date(period[1]), *(str(val) for val in rest)]
+        for period, *rest in lines
+    ]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            _sheet([["Totale fattura", "Importo IVA", "Imponibile"], ["55", "5", "50"]]),
+        )
+        zf.writestr("xl/worksheets/sheet2.xml", _sheet([header, *detail]))
+    return parsers.parse_invoice_detail_xlsx(buf.getvalue())
+
+
+class TestBilledKwh(unittest.TestCase):
+    """kWh, unit prices and billed months for the different line layouts of a bill."""
+
+    def test_credit_and_rebill_of_a_past_month_are_netted(self) -> None:
+        res = _parse_lines(
+            (_OCT, "ENERGIA_QE", "Prezzo - F0", "kWh", 100, 0.1, 10),
+            (_MAR, "ENERGIA_QE", "Prezzo - F0", "kWh", -100, 0.1, -10),
+            (_MAR, "ENERGIA_QE", "Prezzo - F0", "kWh", 95, 0.1, 9.5),
+        )
+        self.assertAlmostEqual(res["billed_kwh"], 95.0)
+        self.assertAlmostEqual(res["energy_unit_price"], 0.1)
+
+    def test_credit_of_an_indexed_tariff_is_netted_once(self) -> None:
+        lines = [
+            (_OCT, "ENERGIAFIX_QE", "PUN", "kWh", 200, 0.1, 20),
+            (_OCT, "ENERGIAVAR_QE", "Spread", "kWh", 200, 0.02, 4),
+        ]
+        for code, name, price in (("ENERGIAFIX_QE", "PUN", 0.1), ("ENERGIAVAR_QE", "Spread", 0.02)):
+            lines += [(_MAR, code, name, "kWh", qty, price, qty * price) for qty in (-100, 95)]
+        res = _parse_lines(*lines)
+        self.assertAlmostEqual(res["billed_kwh"], 195.0)
+        self.assertAlmostEqual(res["energy_unit_price"], 0.12)
+
+    def test_peak_and_offpeak_lines_are_different_kwh(self) -> None:
+        res = _parse_lines(
+            (_OCT, "ENERGIA_QE", "Prezzo Peak", "kWh", 40, 0.12, 4.8),
+            (_OCT, "ENERGIA_QE", "Prezzo OffPeak", "kWh", 60, 0.1, 6),
+            (_OCT, "PERDITE_QE", "Perdite di rete Peak", "kWh", 4, 0.12, 0.48),
+            (_OCT, "PERDITE_QE", "Perdite di rete OffPeak", "kWh", 6, 0.1, 0.6),
+        )
+        self.assertAlmostEqual(res["billed_kwh"], 100.0)
+        self.assertAlmostEqual(res["network_losses_kwh"], 10.0)
+        self.assertAlmostEqual(res["energy_unit_price"], 0.108)
+        self.assertEqual(res["energy_unit_prices_by_band"], {"PEAK": 0.12, "OFFPEAK": 0.1})
+
+    def test_single_spread_line_repeats_the_kwh_of_the_bands(self) -> None:
+        res = _parse_lines(
+            (_OCT, "ENERGIAFIX_QE", "PUN - F1", "kWh", 40, 0.1, 4),
+            (_OCT, "ENERGIAFIX_QE", "PUN - F2", "kWh", 30, 0.1, 3),
+            (_OCT, "ENERGIAFIX_QE", "PUN - F3", "kWh", 30, 0.1, 3),
+            (_OCT, "ENERGIAVAR_QE", "Spread", "kWh", 100, 0.02, 2),
+        )
+        self.assertAlmostEqual(res["billed_kwh"], 100.0)
+        self.assertAlmostEqual(res["energy_unit_price"], 0.12)
+        self.assertEqual(res["energy_unit_prices_by_band"], {"F1": 0.12, "F2": 0.12, "F3": 0.12})
+
+    def test_spread_line_for_the_whole_bimester_repeats_monthly_kwh(self) -> None:
+        res = _parse_lines(
+            (_SEP, "ENERGIAFIX_QE", "PUN", "kWh", 90, 0.1, 9),
+            (_OCT, "ENERGIAFIX_QE", "PUN", "kWh", 110, 0.1, 11),
+            ((_SEP[0], _OCT[1]), "ENERGIAVAR_QE", "Spread", "kWh", 200, 0.02, 4),
+        )
+        self.assertAlmostEqual(res["billed_kwh"], 200.0)
+        self.assertAlmostEqual(res["energy_unit_price"], 0.12)
+
+    def test_fixed_adjustment_of_a_past_month_is_not_a_billed_month(self) -> None:
+        res = _parse_lines(
+            (_OCT, "CVS_EE_QF", "Oneri CVS", "PdP", 1, 10, 10),
+            (_MAR, "CVS_EE_QF", "Ricalcolo", "PdP", 1, 0.2, 0.2),
+        )
+        self.assertEqual(res["months_billed"], 1)
+        self.assertAlmostEqual(res["fixed_monthly_cost"], 10.2)
+
+    def test_lines_without_dates_leave_the_months_unknown(self) -> None:
+        undated = ("", "")
+        res = _parse_lines(
+            (undated, "ENERGIA_QE", "Prezzo - F0", "kWh", 200, 0.1, 20),
+            (undated, "CVS_EE_QF", "Oneri CVS", "PdP", 2, 10, 20),
+        )
+        self.assertAlmostEqual(res["billed_kwh"], 200.0)
+        self.assertIsNone(res["months_billed"])
+        self.assertIsNone(res["fixed_monthly_cost"])
+
+
 class TestAlperiaParsers(unittest.TestCase):
     """Test XLSX and PDF parsing accuracy and edge cases."""
 
@@ -503,6 +620,18 @@ class TestAlperiaParsers(unittest.TestCase):
         # All-in: (64.00 + 6.40) / 200 = 0.352
         self.assertAlmostEqual(res["effective_unit_cost_all_in"], 0.352, places=4)
 
+    def test_one_estimated_month_makes_the_bill_estimated(self) -> None:
+        items = [(37.4, 727.6, "Dettaglio consumi"), (109.9, 710.1, "Tipo"), (176.8, 710.1, "kWh")]
+        for y, code, start, end in (
+            (701.9, "R", "01/09/2026", "30/09/2026"),
+            (668.0, "S", "01/10/2026", "31/10/2026"),
+        ):
+            row = ((40.0, start), (75.0, end), (114.3, code), (132.6, "F1"), (176.5, "40.00"))
+            items += [(x, y, text) for x, text in row]
+        res = parsers._parse_consumption_detail_table(items)
+        self.assertEqual(res["reading_type"], "S")
+        self.assertEqual([p["reading_type"] for p in res["periods"]], ["R", "S"])
+
     def test_parse_bimonthly_pdf_consumption_detail_sums_both_months(self) -> None:
         """Verify bimonthly PDF consumption table sums both month blocks without mixing bands."""
         def _stream(text: str) -> bytes:
@@ -557,6 +686,7 @@ class TestAlperiaParsers(unittest.TestCase):
         self.assertAlmostEqual(cd["consumption_f1_kwh"], 40.0)
         self.assertAlmostEqual(cd["consumption_f2_kwh"], 75.0)
         self.assertAlmostEqual(cd["consumption_f3_kwh"], 105.0)
+        self.assertEqual(cd["reading_type"], "R")
         self.assertAlmostEqual(cd["consumption_peak_kwh"], 40.0)
         self.assertAlmostEqual(cd["consumption_offpeak_kwh"], 180.0)
         self.assertAlmostEqual(cd["max_power_drawn_kw"], 3.6)

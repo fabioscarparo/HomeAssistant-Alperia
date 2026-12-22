@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.1.3
+
+- **Billed kWh**: credits with negative kWh are subtracted, Peak/OffPeak and F23
+  lines are told apart, and a single spread line (without bands, or for the whole
+  bill) no longer doubles the kWh. Same rules in `parsers.py` and in the bill
+  estimate card.
+- **Billed months**: taken from the invoice period first, so an adjustment for an
+  older month, or an Excel detail without dates, no longer changes
+  `fixed_monthly_cost`.
+- **Average monthly bill**: each month counts once, also with credit notes and
+  reissued bills.
+- **Invoices issued**: shows the real total again when the customer has one supply.
+- **Document cache**: data from an older parser stays marked as old until its
+  document is parsed again, also after a 404. Cached bills are parsed again once.
+- **Diagnostics**: service requests are only counted, never exported.
+- **New supplies**: when Alperia gives a supply a new code, its entities are added
+  without a restart. Cards set on the old device need the new one selected.
+- **Recorder**: long lists (bills, line items, monthly history) are no longer
+  stored in the history database, where they could exceed the 16 KB limit.
+- **Reading type**: a bill with at least one estimated month is reported as
+  estimated, and each entry of `periods` has its own `reading_type`.
+- **Monthly history**: a month never shows the bill of another year, and a
+  bimonthly bill is shown on both its months.
+- **Bill estimate card**: one-off adjustments no longer change the estimated
+  prices, the TV fee is right after an October-November bill, the last bill is
+  compared per month, and the simulator presets follow the slider.
+- Both cards follow the "None" number format like the rest of Home Assistant.
+
 ## 0.1.2
 
 Fixes reported in [#1](https://github.com/fabioscarparo/HomeAssistant-Alperia/issues/1) (thanks to `@cash83`):

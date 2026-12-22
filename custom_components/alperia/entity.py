@@ -2,11 +2,51 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, PORTAL_URL, SUPPLY_TYPE_POWER
 from .coordinator import AlperiaDataUpdateCoordinator, AlperiaSupplyData
+
+
+@callback
+def async_setup_supply_entities(
+    entry: ConfigEntry[AlperiaDataUpdateCoordinator],
+    async_add_entities: AddEntitiesCallback,
+    create_entities: Callable[[AlperiaSupplyData], Iterable[Entity]],
+) -> None:
+    """Add the entities of every supply, now and when a new supply appears.
+
+    Alperia gives a supply a new code when its contract moves to another system,
+    so a supply can show up while Home Assistant is running.
+    """
+    coordinator = entry.runtime_data
+    known: set[str] = set()
+
+    @callback
+    def _add_new_supplies() -> None:
+        if not coordinator.data:
+            return
+        new_codes = [code for code in coordinator.data.supplies if code not in known]
+        if not new_codes:
+            return
+        known.update(new_codes)
+        async_add_entities(
+            [
+                entity
+                for code in new_codes
+                for entity in create_entities(coordinator.data.supplies[code])
+            ]
+        )
+
+    _add_new_supplies()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_supplies))
 
 
 class AlperiaSupplyEntity(CoordinatorEntity[AlperiaDataUpdateCoordinator]):

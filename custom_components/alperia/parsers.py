@@ -12,6 +12,8 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -97,8 +99,8 @@ def _excel_serial_to_iso_date(value: Any) -> str | None:
         return None
 
 
-def _months_covered(periods: set[tuple[str, str]]) -> int:
-    """Count months covered by (start, end) ISO date pairs."""
+def _merge_periods(periods: Iterable[tuple[str, str]]) -> list[tuple[date, date]]:
+    """Merge overlapping or adjacent (start, end) ISO date pairs, oldest first."""
     intervals: list[tuple[date, date]] = []
     for start_iso, end_iso in periods:
         try:
@@ -108,18 +110,186 @@ def _months_covered(periods: set[tuple[str, str]]) -> int:
             continue
         if end >= start:
             intervals.append((start, end))
-    if not intervals:
-        return 0
-    intervals.sort()
-    merged: list[tuple[date, date]] = [intervals[0]]
-    for start, end in intervals[1:]:
-        prev_start, prev_end = merged[-1]
-        if start <= prev_end + timedelta(days=1):
-            merged[-1] = (prev_start, max(prev_end, end))
+    merged: list[tuple[date, date]] = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1] + timedelta(days=1):
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((start, end))
-    total_days = sum((end - start).days + 1 for start, end in merged)
-    return max(1, round(total_days / 30.4375))
+    return merged
+
+
+def months_in_days(days: int) -> int:
+    """Return the whole months closest to a number of days (at least 1)."""
+    return max(1, round(days / 30.4375))
+
+
+def months_covered(periods: Iterable[tuple[str, str]]) -> int:
+    """Count the months covered by (start, end) ISO date pairs, each month once."""
+    merged = _merge_periods(periods)
+    if not merged:
+        return 0
+    return months_in_days(sum((end - start).days + 1 for start, end in merged))
+
+
+def _months_of_latest_run(periods: Iterable[tuple[str, str]]) -> int | None:
+    """Count the months of the most recent uninterrupted period.
+
+    A bill can also list adjustments for older months: those stand apart from
+    the billed period and must not count as extra billed months.
+    """
+    merged = _merge_periods(periods)
+    if not merged:
+        return None
+    start, end = merged[-1]
+    return months_in_days((end - start).days + 1)
+
+
+# Time bands named in Alperia line items. F0 is the single all-day band.
+_BAND_RE = re.compile(
+    r"(?<![A-Z0-9])(F2\s*[-/+]\s*F3|F23|F[0-3]|OFF[\s-]?PEAK|PEAK)(?![A-Z0-9])"
+)
+
+
+@dataclass(frozen=True)
+class _KwhLine:
+    """One kWh line of the invoice detail."""
+
+    period: tuple[str, str]
+    component: str
+    band: str | None
+    quantity: float
+    cost: float
+
+
+def _split_band(code: str, description: str) -> tuple[str, str | None]:
+    """Return (component, band) of a line; band is None when it covers all hours.
+
+    The component is the line name without its band, so "Prezzo PUN - F1" and
+    "Prezzo PUN - F2" are two parts of the same component.
+    """
+    text = f"{code.upper()} {description.upper()}"
+    match = _BAND_RE.search(text)
+    band = re.sub(r"[^A-Z0-9]", "", match.group(1)) if match else None
+    if band == "F2F3":
+        band = "F23"
+    component = " ".join(re.sub(r"[^A-Z0-9]+", " ", _BAND_RE.sub(" ", text)).split())
+    return component, None if band == "F0" else band
+
+
+def _same_kwh(first: float, second: float) -> bool:
+    """Return True when two quantities are the same kWh apart from rounding."""
+    return abs(first - second) <= max(0.5, 0.01 * max(abs(first), abs(second)))
+
+
+def _distinct_kwh(quantities: Iterable[float]) -> float:
+    """Sum quantities, counting once the ones that repeat the same kWh."""
+    distinct: list[float] = []
+    for qty in sorted(quantities):
+        if qty > 0 and not any(_same_kwh(qty, other) for other in distinct):
+            distinct.append(qty)
+    # The largest one can also repeat the kWh that the others split between them
+    if len(distinct) > 2 and _same_kwh(distinct[-1], sum(distinct[:-1])):
+        return distinct[-1]
+    return sum(distinct)
+
+
+def _net_kwh(lines: Iterable[_KwhLine]) -> float:
+    """Return the kWh of one period: charged minus credited, components once."""
+    charged: dict[str, float] = {}
+    credited: dict[str, float] = {}
+    for line in lines:
+        target = charged if line.quantity > 0 else credited
+        target[line.component] = target.get(line.component, 0.0) + abs(line.quantity)
+    return _distinct_kwh(charged.values()) - _distinct_kwh(credited.values())
+
+
+def _contains(outer: tuple[str, str], inner: tuple[str, str]) -> bool:
+    """Return True when an ISO date period contains another one."""
+    return bool(all(outer) and all(inner)) and outer[0] <= inner[0] and inner[1] <= outer[1]
+
+
+def _sum_period_kwh(kwh_by_period: dict[tuple[str, str], float]) -> float:
+    """Sum kWh across periods.
+
+    A line for the whole bill can repeat the kWh already listed month by month:
+    skip a period when the ones inside it add up to the same quantity.
+    """
+
+    def _days(period: tuple[str, str]) -> int:
+        if not all(period):
+            return 0
+        return (date.fromisoformat(period[1]) - date.fromisoformat(period[0])).days
+
+    kept: dict[tuple[str, str], float] = {}
+    for period in sorted(kwh_by_period, key=_days):
+        kwh = kwh_by_period[period]
+        inner = [value for other, value in kept.items() if _contains(period, other)]
+        if inner and _same_kwh(kwh, sum(inner)):
+            continue
+        kept[period] = kwh
+    return sum(kept.values())
+
+
+def _group_by_period(lines: Iterable[_KwhLine]) -> dict[tuple[str, str], list[_KwhLine]]:
+    """Group kWh lines by their (start, end) period."""
+    grouped: dict[tuple[str, str], list[_KwhLine]] = {}
+    for line in lines:
+        grouped.setdefault(line.period, []).append(line)
+    return grouped
+
+
+def _billed_kwh(lines: list[_KwhLine]) -> float:
+    """Return the kWh billed by a set of lines.
+
+    A price can be split into components that repeat the same kWh (e.g. indexed
+    PUN price + spread), with or without bands: count those kWh once. Credits
+    have a negative quantity and are subtracted.
+    """
+    return _sum_period_kwh(
+        {period: _net_kwh(group) for period, group in _group_by_period(lines).items()}
+    )
+
+
+def _unit_prices_by_band(lines: list[_KwhLine]) -> dict[str, float]:
+    """Return the energy price per band, all components included."""
+    kwh: dict[str, dict[tuple[str, str], float]] = {}
+    cost: dict[str, float] = {}
+    all_hours: dict[tuple[str, str], list[_KwhLine]] = {}
+    for period, group in _group_by_period(lines).items():
+        by_band: dict[str, list[_KwhLine]] = {}
+        for line in group:
+            if line.band is None:
+                all_hours.setdefault(period, []).append(line)
+            else:
+                by_band.setdefault(line.band, []).append(line)
+        for band, band_lines in by_band.items():
+            kwh.setdefault(band, {})[period] = _net_kwh(band_lines)
+            cost[band] = cost.get(band, 0.0) + sum(line.cost for line in band_lines)
+
+    # A component without bands (e.g. a single spread line) applies to every
+    # band of its period: share its cost out by kWh.
+    for period, group in all_hours.items():
+        group_cost = sum(line.cost for line in group)
+        shares = {
+            band: sum(value for other, value in periods.items() if _contains(period, other) or period == other)
+            for band, periods in kwh.items()
+            if band != "F0"
+        }
+        total = sum(shares.values())
+        if total > 0:
+            for band, share in shares.items():
+                cost[band] += group_cost * share / total
+        else:
+            kwh.setdefault("F0", {})[period] = _net_kwh(group)
+            cost["F0"] = cost.get("F0", 0.0) + group_cost
+
+    prices: dict[str, float] = {}
+    for band, periods in kwh.items():
+        band_kwh = _sum_period_kwh(periods)
+        if band_kwh > 0:
+            prices[band] = round(cost[band] / band_kwh, 6)
+    return prices
 
 
 def _col_index_from_ref(cell_ref: str) -> int:
@@ -218,6 +388,7 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
         "energy_unit_prices_by_band": {},
         "billed_kwh": None,
         "network_losses_kwh": None,
+        "months_billed": None,
         "fixed_monthly_cost": None,
         "variable_consumption_cost": None,
         "other_charges_cost": None,
@@ -300,15 +471,11 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                 fixed_cost = 0.0
                 power_cost = 0.0
                 variable_cost = 0.0
-                # Energy and loss lines can appear in multiple components per period
-                # (e.g. indexed PUN price + spread), each repeating the same kWh:
-                # count kWh once per (period, band) and sum costs across components.
-                energy_kwh_by_key: dict[tuple[str, str, str], float] = {}
-                energy_cost_by_band: dict[str, float] = {}
-                energy_kwh_by_band: dict[str, float] = {}
-                energy_cost_sum = 0.0
-                losses_by_key: dict[tuple[str, str, str], float] = {}
-                fallback_by_period: dict[tuple[str, str], float] = {}
+                energy_lines: list[_KwhLine] = []
+                loss_lines: list[_KwhLine] = []
+                # kWh of the network and tax lines, used when no energy line is found
+                fallback_charged: dict[tuple[str, str], float] = {}
+                fallback_credited: dict[tuple[str, str], float] = {}
                 fixed_periods_seen: set[tuple[str, str]] = set()
                 periods_seen: set[tuple[str, str]] = set()
                 line_items: list[dict[str, Any]] = []
@@ -351,42 +518,26 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                         if total is not None:
                             variable_cost += total
                         is_loss = code_u.startswith("PERDITE") or "perdite di rete" in desc_l
-                        if is_loss:
-                            if code_u.startswith("PERDITE") and qty is not None and qty > 0:
-                                band_match = re.search(
-                                    r"\b(F[0-3])\b", f"{code_u} {description.upper()}"
-                                )
-                                band = band_match.group(1) if band_match else "F0"
-                                lkey = (period_key[0], period_key[1], band)
-                                losses_by_key[lkey] = max(losses_by_key.get(lkey, 0.0), qty)
-                        else:
-                            if (
-                                code_u.startswith("ENERGIA")
-                                and qty is not None
-                                and qty > 0
-                                and (unit_price is not None or total is not None)
-                            ):
-                                band_match = re.search(
-                                    r"\b(F[0-3])\b", f"{code_u} {description.upper()}"
-                                )
-                                band = band_match.group(1) if band_match else "F0"
-                                line_cost = (
-                                    total if total is not None else qty * float(unit_price or 0.0)
-                                )
-                                key = (period_key[0], period_key[1], band)
-                                energy_kwh_by_key[key] = max(energy_kwh_by_key.get(key, 0.0), qty)
-                                energy_cost_sum += line_cost
-                                energy_cost_by_band[band] = (
-                                    energy_cost_by_band.get(band, 0.0) + line_cost
-                                )
-                            elif (
-                                code_u in ("ASOS_QE", "OPZTAR_QE", "ERAREE_QE")
-                                and qty is not None
-                                and qty > 0
-                            ):
-                                fallback_by_period[period_key] = max(
-                                    fallback_by_period.get(period_key, 0.0), qty
-                                )
+                        # Lines without kWh are one-off adjustments: they count in the
+                        # bill totals above, not in quantities and unit prices.
+                        if qty:
+                            component, band = _split_band(code, description)
+                            line = _KwhLine(
+                                period=period_key,
+                                component=component,
+                                band=band,
+                                quantity=qty,
+                                cost=total if total is not None else qty * (unit_price or 0.0),
+                            )
+                            if is_loss:
+                                if code_u.startswith("PERDITE"):
+                                    loss_lines.append(line)
+                            elif code_u.startswith("ENERGIA"):
+                                if unit_price is not None or total is not None:
+                                    energy_lines.append(line)
+                            elif code_u in ("ASOS_QE", "OPZTAR_QE", "ERAREE_QE"):
+                                side = fallback_charged if qty > 0 else fallback_credited
+                                side[period_key] = max(side.get(period_key, 0.0), abs(qty))
 
                     line_items.append(
                         {
@@ -416,34 +567,38 @@ def parse_invoice_detail_xlsx(raw_bytes: bytes) -> dict[str, Any]:
                     "other_non_taxable": result["other_charges_cost"],
                 }
 
-                for (_s, _e, band), kwh in energy_kwh_by_key.items():
-                    energy_kwh_by_band[band] = energy_kwh_by_band.get(band, 0.0) + kwh
-                energy_qty_sum = sum(energy_kwh_by_key.values())
-                fallback_kwh = sum(fallback_by_period.values()) if fallback_by_period else None
-                billed_kwh = energy_qty_sum if energy_qty_sum > 0 else fallback_kwh
-                if billed_kwh is not None and billed_kwh > 0:
+                energy_kwh = _billed_kwh(energy_lines)
+                billed_kwh = energy_kwh
+                if billed_kwh <= 0:
+                    billed_kwh = _sum_period_kwh(
+                        {
+                            period: fallback_charged.get(period, 0.0)
+                            - fallback_credited.get(period, 0.0)
+                            for period in fallback_charged.keys() | fallback_credited.keys()
+                        }
+                    )
+                if billed_kwh > 0:
                     result["billed_kwh"] = round(billed_kwh, 2)
-                losses_kwh = sum(losses_by_key.values())
+                losses_kwh = _billed_kwh(loss_lines)
                 if losses_kwh > 0:
                     result["network_losses_kwh"] = round(losses_kwh, 2)
-                if energy_qty_sum > 0:
-                    result["energy_unit_price"] = round(energy_cost_sum / energy_qty_sum, 6)
-                result["energy_unit_prices_by_band"] = {
-                    band: round(energy_cost_by_band[band] / kwh, 6)
-                    for band, kwh in energy_kwh_by_band.items()
-                    if kwh > 0
-                }
-                # Derive months from fixed/power lines first (ignoring past adjustment
-                # lines) so fixed_monthly_cost is normalized per month regardless of
-                # billing frequency.
-                months = _months_covered(fixed_periods_seen or periods_seen) or 1
+                if energy_kwh > 0:
+                    result["energy_unit_price"] = round(
+                        sum(line.cost for line in energy_lines) / energy_kwh, 6
+                    )
+                result["energy_unit_prices_by_band"] = _unit_prices_by_band(energy_lines)
+                # Fixed and power charges are totals for the whole bill: normalize
+                # them per month. None when no line has readable dates, so the
+                # coordinator can use the billing period of the invoice.
+                months = _months_of_latest_run(fixed_periods_seen or periods_seen)
                 result["months_billed"] = months
-                result["fixed_monthly_cost"] = round((fixed_cost + power_cost) / months, 2)
+                if months is not None:
+                    result["fixed_monthly_cost"] = round((fixed_cost + power_cost) / months, 2)
                 result["variable_consumption_cost"] = round(variable_cost, 2)
 
                 taxable = result["header"].get("taxable_amount")
                 vat = result["header"].get("vat_amount") or 0.0
-                if billed_kwh and billed_kwh > 0:
+                if billed_kwh > 0:
                     if taxable is not None:
                         result["effective_unit_cost_all_in"] = round((taxable + vat) / billed_kwh, 4)
                     # Variable cost (excluding excise or including all kWh items before VAT)
@@ -693,6 +848,11 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
     periods: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
 
+    def _note_reading_type(target: dict[str, Any], code: str) -> None:
+        # One estimated reading makes the whole period (or bill) estimated
+        if code == "S" or "reading_type" not in target:
+            target["reading_type"] = code
+
     for y in sorted(rows_by_y.keys(), reverse=True):
         row = sorted(rows_by_y[y], key=lambda it: it[0])
         # A row starting with two dates opens a new month block
@@ -710,7 +870,9 @@ def _parse_consumption_detail_table(items: list[tuple[float, float, str]]) -> di
             if t in ("F1", "F2", "F3", "F0"):
                 band_label = t
             elif t in ("R", "S", "A") and "tipo" in col_x and abs(x - col_x["tipo"]) <= 15:
-                out.setdefault("reading_type", t)
+                _note_reading_type(out, t)
+                if current is not None:
+                    _note_reading_type(current, t)
 
         if not band_label:
             continue

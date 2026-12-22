@@ -116,13 +116,13 @@ From **Settings -> Devices & services -> Alperia -> Configure** you can adjust:
 | **Next due date** | Earliest due date among unpaid bills, or latest invoice due / SDD debit date |
 | **Unpaid balance** | Open amount left to pay (€), plus unpaid/overdue counts |
 | **12-month spend** | Total billed spend over the last 12 months (€) |
-| **Average monthly bill** | Average bill amount over the last 12 months (€) |
+| **Average monthly bill** | Average cost per billed month over the last 12 months (€): a bimonthly bill counts as two months |
 | **Energy unit price** | Raw electricity commodity price (€/kWh from Excel detail) |
 | **Variable kWh cost** | ARERA "Quota Consumi" average variable cost (€/kWh) |
 | **Effective all-in kWh cost** | All-in cost per kWh excluding TV fee (€/kWh), with ARERA breakdown and Excel line items |
 | **Fixed monthly cost** | Monthly Quota Fissa + Quota Potenza (€) |
 | **TV license fee** (diagnostic) | Canone TV included in the latest bill (€) |
-| **Invoices issued** (diagnostic) | Total invoice count |
+| **Invoices issued** (diagnostic) | Total invoice count. With more than one supply, only the downloaded invoices of that supply (see **Maximum invoices to fetch**) |
 
 ### Consumption, Power & Meter
 
@@ -131,7 +131,7 @@ From **Settings -> Devices & services -> Alperia -> Configure** you can adjust:
 | **Last billed consumption** | Latest billed kWh, plus monthly F1/F2/F3/PMax/Bill history |
 | **F1 / F2 / F3 consumption** | Billed kWh split by Italian ARERA time-of-use band |
 | **Annual consumption** | Updated rolling annual consumption (kWh) |
-| **Peak power drawn** | Maximum drawn power in the last billed month (kW) |
+| **Peak power drawn** | Maximum drawn power across the months of the latest bill (kW) |
 | **Power utilization** (diagnostic) | Peak power as percentage of committed power (%) |
 | **Committed / Available power** (diagnostic) | Contracted power limits (kW) |
 | **Meter reading total / F1 / F2 / F3** | Cumulative 2G meter index readings (kWh), serial, and reading date |
@@ -211,7 +211,8 @@ info_cards:                     # optional: consumption, energy_price, peak_powe
   **Utility Meter** helper on your smart meter / Shelly / inverter grid import
   sensor) to view both **Projected** (end-of-month estimate at your current
   daily pace, compared against your 12-month average) and **Accrued** spend so
-  far, with an inline ARERA SVG donut chart and breakdown tiles.
+  far, with a ring for the days of the month, a cost split bar and breakdown
+  tiles.
 - Includes a 3-tab native `<dialog>`: **Breakdown** (side-by-side accrued vs
   projected ARERA receipt), **Simulator** (interactive kWh slider & month
   picker), and **Tariffs** (all auto-detected rates plus a calibration check
@@ -225,7 +226,7 @@ type: custom:alperia-bill-estimate-card
 device_id: <device id>                  # optional: auto-picks the first Alperia supply if omitted
 energy_entity: sensor.grid_import_month # optional: monthly kWh grid-import sensor (falls back to history)
 title: Stima bolletta                   # optional
-subtitle: Casa Luce                     # optional (defaults to current month and day progress)
+subtitle: Casa Luce                     # optional (defaults to current month and year)
 icon: mdi:receipt-text-clock-outline    # optional
 color: teal                             # optional HA UI color token
 default_view: projected                 # optional: projected | accrued

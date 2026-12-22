@@ -29,7 +29,7 @@ from .coordinator import (
     AlperiaDataUpdateCoordinator,
     AlperiaSupplyData,
 )
-from .entity import AlperiaSupplyEntity
+from .entity import AlperiaSupplyEntity, async_setup_supply_entities
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -536,6 +536,20 @@ class AlperiaSensorEntity(AlperiaSupplyEntity, SensorEntity):
 
     entity_description: AlperiaSensorDescription
 
+    # Long lists the cards read live. In the recorder they add up to more than
+    # 16 KB per state, over which Home Assistant drops all the attributes.
+    _unrecorded_attributes = frozenset(
+        {
+            "invoices_history",
+            "line_items",
+            "monthly_history",
+            "notifications",
+            "periods",
+            "pmax_history",
+            "unpaid_invoices",
+        }
+    )
+
     def __init__(
         self,
         coordinator: AlperiaDataUpdateCoordinator,
@@ -578,14 +592,13 @@ async def async_setup_entry(
 ) -> None:
     """Set up Alperia sensor entities from a config entry."""
     coordinator = entry.runtime_data
-    entities: list[AlperiaSensorEntity] = []
 
-    if coordinator.data:
-        for supply_code, supply in coordinator.data.supplies.items():
-            is_power = supply.supply_type.lower() == SUPPLY_TYPE_POWER.lower()
-            for desc in SENSOR_DESCRIPTIONS:
-                if desc.power_only and not is_power:
-                    continue
-                entities.append(AlperiaSensorEntity(coordinator, supply_code, desc))
+    def _create(supply: AlperiaSupplyData) -> list[AlperiaSensorEntity]:
+        is_power = supply.supply_type.lower() == SUPPLY_TYPE_POWER.lower()
+        return [
+            AlperiaSensorEntity(coordinator, supply.supply_code, desc)
+            for desc in SENSOR_DESCRIPTIONS
+            if is_power or not desc.power_only
+        ]
 
-    async_add_entities(entities)
+    async_setup_supply_entities(entry, async_add_entities, _create)
